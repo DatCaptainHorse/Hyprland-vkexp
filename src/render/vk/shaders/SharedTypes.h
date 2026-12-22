@@ -24,6 +24,7 @@ static const vk_u32 VK_TEX_FLAG_HAS_CM       = 1u << 2;
 static const vk_u32 VK_TEX_FLAG_HAS_LUT3D    = 1u << 3;
 static const vk_u32 VK_TEX_FLAG_HAS_SDR_MOD  = 1u << 4;
 static const vk_u32 VK_TEX_FLAG_AXIS_ALIGNED = 1u << 5;
+static const vk_u32 VK_TEX_FLAG_HAS_TONEMAP  = 1u << 6;
 
 struct SVKRectItem {
     float4 projRow0;
@@ -37,6 +38,19 @@ struct SVKRectItem {
     float  pad0;
     float  pad1;
     float  pad2;
+};
+
+struct SVKTonemapData {
+    float4 dstXYZ0;
+    float4 dstXYZ1;
+    float4 dstXYZ2;
+    float4 dstXYZInv0;
+    float4 dstXYZInv1;
+    float4 dstXYZInv2;
+    float  maxLuminance;
+    float  dstMaxLuminance;
+    float  dstRefLuminance;
+    vk_u32 tonemapMode;
 };
 
 struct SVKTexItem {
@@ -67,6 +81,7 @@ struct SVKTexItem {
     float4 colorMat1;
     float4 colorMat2;
     float4 dstPrimariesY;
+    VK_PTR(SVKTonemapData) tonemapData;
 };
 
 struct SVKBorderItem {
@@ -152,7 +167,8 @@ struct SVKUberItem {
     float                    sdrSaturation;
     float                    sdrBrightness;
     VK_PTR(SVKBorderGradData) borderGrad;
-    float4                   colorMat0;
+    VK_PTR(SVKTonemapData)    tonemapData;
+    float4                    colorMat0;
     float4                   colorMat1;
     float4                   colorMat2;
     float4                   dstPrimariesY;

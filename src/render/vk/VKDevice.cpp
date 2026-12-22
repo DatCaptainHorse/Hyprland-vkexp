@@ -42,10 +42,12 @@ CVKDevice::CVKDevice() {
     };
     vkCreatePipelineCache(m_device, &cacheCI, nullptr, &m_pipelineCache);
 
-    // Pre-warm the common B8G8R8A8_UNORM pipelines so frame 1 has zero compile hitch!
-    for (int k = 0; k <= PIPELINE_UBER; ++k) {
-        getPipeline(static_cast<eVKPipelineKind>(k), VK_FORMAT_B8G8R8A8_UNORM, false);
-        getPipeline(static_cast<eVKPipelineKind>(k), VK_FORMAT_B8G8R8A8_UNORM, true);
+    // Pre-warm common 8-bit & 10-bit HDR swapchain pipelines so runtime HDR toggle has zero compile hitch!
+    for (VkFormat fmt : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_A2R10G10B10_UNORM_PACK32}) {
+        for (int k = 0; k <= PIPELINE_UBER; ++k) {
+            getPipeline(static_cast<eVKPipelineKind>(k), fmt, false);
+            getPipeline(static_cast<eVKPipelineKind>(k), fmt, true);
+        }
     }
 
     m_ok = true;

@@ -194,6 +194,90 @@ float3 fromLinearRGB(float3 c, uint tf, float bt1886Black) {
         default:               return tfLinPow(c, 2.4, 0.0031308, 12.92, 1.055);
     }
 }
+
+// HDR ICtCp PQ tonemapping (ported from Hyprland's tonemap.glsl; row-major matrices)
+static const float3x3 BT2020toLMS = float3x3(
+    0.3592,  0.6976, -0.0358,
+   -0.1922,  1.1004,  0.0755,
+    0.0070,  0.0749,  0.8434
+);
+static const float3x3 LMStoBT2020 = float3x3(
+    2.0701800567, -1.3264568761,  0.2066160068,
+    0.3649882500,  0.6804673629, -0.0454217531,
+   -0.0495955422, -0.0494211612,  1.1879959417
+);
+static const float3x3 ICtCpPQ = float3x3(
+    0.5,             0.5,            0.0,
+    1.61376953125,  -3.323486328125, 1.709716796875,
+    4.378173828125, -4.24560546875, -0.132568359375
+);
+static const float3x3 ICtCpPQInv = float3x3(
+    1.0,  0.0086090370,  0.1110296250,
+    1.0, -0.0086090370, -0.1110296250,
+    1.0,  0.5600313357, -0.3206271750
+);
+static const float3x3 BT2020toXYZ = float3x3(
+    0.6369580483, 0.1446169036, 0.1688809752,
+    0.2627002120, 0.6779980715, 0.0593017165,
+    0.0000000000, 0.0280726930, 1.0609850577
+);
+static const float3x3 XYZtoBT2020 = float3x3(
+    1.7166511880, -0.3556707838, -0.2533662814,
+   -0.6666843518,  1.6164812366,  0.0157685458,
+    0.0176398574, -0.0427706133,  0.9421031212
+);
+
+float3 clipToLuminance(float3 color, float3x3 dstXYZ, float3x3 dstXYZInv, float maxLum) {
+    float3 clipped = clamp(mul(XYZtoBT2020, mul(dstXYZ, color)), float3(0.0), float3(maxLum));
+    return mul(dstXYZInv, mul(BT2020toXYZ, clipped));
+}
+
+float3 applyTonemap(float3 color, SVKTonemapData tm) {
+    float3x3 dstXYZ    = float3x3(tm.dstXYZ0.xyz, tm.dstXYZ1.xyz, tm.dstXYZ2.xyz);
+    float3x3 dstXYZInv = float3x3(tm.dstXYZInv0.xyz, tm.dstXYZInv1.xyz, tm.dstXYZInv2.xyz);
+
+    if (tm.maxLuminance < tm.dstMaxLuminance * 1.01 || tm.tonemapMode == 2u)
+        return clipToLuminance(color, dstXYZ, dstXYZInv, tm.dstMaxLuminance);
+
+    static const float HDR_MAX_LUM = 10000.0;
+    static const float PQ_M1       = 0.1593017578125;
+    static const float PQ_M2       = 78.84375;
+    static const float PQ_C1       = 0.8359375;
+    static const float PQ_C2       = 18.8515625;
+    static const float PQ_C3       = 18.6875;
+
+    float3x3 toLMS   = mul(BT2020toLMS, dstXYZ);
+    float3x3 fromLMS = mul(dstXYZInv, LMStoBT2020);
+
+    float3 lms   = tfPQ(mul(toLMS, color) / HDR_MAX_LUM);
+    float3 ictcp = mul(ICtCpPQ, lms);
+
+    float E         = pow(clamp(ictcp.x, 0.0, 1.0), 1.0 / PQ_M2);
+    float luminance = pow(max(E - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * E), 1.0 / PQ_M1) * HDR_MAX_LUM;
+
+    float newLuminance;
+    if (tm.tonemapMode == 3u) {
+        newLuminance    = luminance;
+        float kneeRatio = clamp(tm.dstMaxLuminance / tm.maxLuminance, 0.5, 0.85);
+        float knee      = tm.dstMaxLuminance * kneeRatio;
+        if (luminance > knee) {
+            float alpha  = (tm.maxLuminance - tm.dstMaxLuminance) / ((tm.maxLuminance - knee) * (tm.dstMaxLuminance - knee));
+            newLuminance = knee + (luminance - knee) / (1.0 + alpha * (luminance - knee));
+        }
+    } else {
+        float lumRatio = max(luminance / tm.dstRefLuminance, 0.0);
+        float srcScale = tm.maxLuminance / tm.dstRefLuminance;
+        float dstScale = tm.dstMaxLuminance / tm.dstRefLuminance;
+        float v        = (dstScale * (1.0 + srcScale) - srcScale) / (srcScale * srcScale);
+        newLuminance   = (lumRatio * (1.0 + lumRatio * v) / (1.0 + lumRatio)) * tm.dstRefLuminance;
+    }
+
+    E       = pow(clamp(newLuminance / HDR_MAX_LUM, 0.0, 1.0), PQ_M1);
+    ictcp.x = pow((PQ_C1 + PQ_C2 * E) / (1.0 + PQ_C3 * E), PQ_M2);
+
+    float3 mapped = mul(fromLMS, tfInvPQ(mul(ICtCpPQInv, ictcp)) * HDR_MAX_LUM);
+    return clipToLuminance(mapped, dstXYZ, dstXYZInv, tm.dstMaxLuminance);
+}
 #endif
 
 #ifdef SHADER_TEX
@@ -256,6 +340,9 @@ float4 texFrag(TexVSOut i) : SV_Target {
             rgb = float3(dot(item.colorMat0.xyz, rgb), dot(item.colorMat1.xyz, rgb), dot(item.colorMat2.xyz, rgb));
             if (item.srcTF != CM_TF_LINEAR)
                 rgb = rgb * (item.srcTFRange.y - item.srcTFRange.x) + item.srcTFRange.x;
+
+            if ((item.flags & VK_TEX_FLAG_HAS_TONEMAP) != 0u)
+                rgb = applyTonemap(rgb, *item.tonemapData);
 
             if (item.dstTF != CM_TF_LINEAR) {
                 rgb = (rgb - item.dstTFRange.x) / max(item.dstTFRange.y - item.dstTFRange.x, 0.0001);
@@ -445,6 +532,9 @@ float4 uberFrag(UberVSOut i) : SV_Target {
             if (item.srcTF != CM_TF_LINEAR)
                 rgb = rgb * (item.srcTFRange.y - item.srcTFRange.x) + item.srcTFRange.x;
 
+            if ((item.flags & VK_TEX_FLAG_HAS_TONEMAP) != 0u)
+                rgb = applyTonemap(rgb, *item.tonemapData);
+
             if (item.dstTF != CM_TF_LINEAR) {
                 rgb = (rgb - item.dstTFRange.x) / max(item.dstTFRange.y - item.dstTFRange.x, 0.0001);
                 rgb = fromLinearRGB(rgb, item.dstTF, item.bt1886Black);
@@ -548,6 +638,8 @@ void composeCompute(uint3 tid : SV_DispatchThreadID) {
                     rgb = float3(dot(item.colorMat0.xyz, rgb), dot(item.colorMat1.xyz, rgb), dot(item.colorMat2.xyz, rgb));
                     if (item.srcTF != CM_TF_LINEAR)
                         rgb = rgb * (item.srcTFRange.y - item.srcTFRange.x) + item.srcTFRange.x;
+                    if ((item.flags & VK_TEX_FLAG_HAS_TONEMAP) != 0u)
+                        rgb = applyTonemap(rgb, *item.tonemapData);
                     if (item.dstTF != CM_TF_LINEAR) {
                         rgb = (rgb - item.dstTFRange.x) / max(item.dstTFRange.y - item.dstTFRange.x, 0.0001);
                         rgb = fromLinearRGB(rgb, item.dstTF, item.bt1886Black);
