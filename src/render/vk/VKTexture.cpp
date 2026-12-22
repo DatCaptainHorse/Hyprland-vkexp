@@ -353,6 +353,9 @@ void CVKTexture::destroyResources() {
     m_memories       = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     m_memoryCount    = 0;
 
+    if (img != VK_NULL_HANDLE)
+        m_dev->cancelPendingUploads(img);
+
     if (img != VK_NULL_HANDLE || view != VK_NULL_HANDLE || mc > 0) {
         m_dev->deferDelete([dev, img, view, mems, mc]() {
             if (view != VK_NULL_HANDLE)

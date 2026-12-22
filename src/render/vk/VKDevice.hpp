@@ -137,6 +137,7 @@ namespace Render::VK {
         // Zero-stall async SHM upload ring (flushed into frame command buffer before rendering)
         SVKStagingAlloc                     allocAsyncUpload(size_t bytes, size_t alignment = 16);
         void                                queueImageUpload(VkImage image, bool needsInitTransition, std::vector<VkBufferImageCopy> regions);
+        void                                cancelPendingUploads(VkImage image);
         void                                flushPendingUploads(VkCommandBuffer cmd);
         bool                                hasPendingUploads() const;
 

@@ -868,6 +868,12 @@ void CVKDevice::queueImageUpload(VkImage image, bool needsInitTransition, std::v
     m_pendingUploads.push_back({image, needsInitTransition, std::move(regions)});
 }
 
+void CVKDevice::cancelPendingUploads(VkImage image) {
+    if (image == VK_NULL_HANDLE || m_pendingUploads.empty())
+        return;
+    std::erase_if(m_pendingUploads, [image](const SVKPendingUpload& u) { return u.image == image; });
+}
+
 bool CVKDevice::hasPendingUploads() const {
     return !m_pendingUploads.empty();
 }
@@ -1205,8 +1211,9 @@ uint64_t CVKDevice::currentTimeline() const {
 }
 
 void CVKDevice::deferDelete(std::function<void()> fn) {
-    const uint64_t targetTimeline = m_timelineValue + (m_pendingUploads.empty() ? 0ULL : 1ULL);
-    m_deferredDeletes.push_back({targetTimeline, std::move(fn)});
+    // Always wait for at least the next submitted timeline so resources referenced by
+    // an in-progress (not-yet-submitted) command buffer are never freed prematurely.
+    m_deferredDeletes.push_back({m_timelineValue + 1ULL, std::move(fn)});
 }
 
 void CVKDevice::flushDeferredDeletes(bool forceAll) {
