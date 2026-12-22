@@ -40,6 +40,12 @@ namespace Render::VK {
         VkDeviceSize offset = 0;
     };
 
+    struct SVKPendingUpload {
+        VkImage                        image               = VK_NULL_HANDLE;
+        bool                           needsInitTransition = false;
+        std::vector<VkBufferImageCopy> regions;
+    };
+
     struct SVKDeferredDelete {
         uint64_t              readyTimeline = 0;
         std::function<void()> fn;
@@ -125,6 +131,12 @@ namespace Render::VK {
         bool                                ensureUploadBuffer(size_t bytes);
         VkBuffer                            uploadBuffer() const;
         void*                               uploadMapped() const;
+
+        // Zero-stall async SHM upload ring (flushed into frame command buffer before rendering)
+        SVKStagingAlloc                     allocAsyncUpload(size_t bytes, size_t alignment = 16);
+        void                                queueImageUpload(VkImage image, bool needsInitTransition, std::vector<VkBufferImageCopy> regions);
+        void                                flushPendingUploads(VkCommandBuffer cmd);
+        bool                                hasPendingUploads() const;
 
         // One-shot immediate command buffer (for texture uploads outside a frame or readPixels)
         VkCommandBuffer                     beginImmediateCmd();
@@ -217,6 +229,14 @@ namespace Render::VK {
         VkDeviceMemory                      m_stagingMem  = VK_NULL_HANDLE;
         uint8_t*                            m_stagingCpu  = nullptr;
         size_t                              m_stagingTotalSize = 0;
+
+        // Zero-stall async upload ring (32 MB, flushed into frame cmd buffer)
+        VkBuffer                            m_asyncStagingBuf  = VK_NULL_HANDLE;
+        VkDeviceMemory                      m_asyncStagingMem  = VK_NULL_HANDLE;
+        uint8_t*                            m_asyncStagingCpu  = nullptr;
+        size_t                              m_asyncStagingSize = 32 * 1024 * 1024;
+        size_t                              m_asyncStagingHead = 0;
+        std::vector<SVKPendingUpload>       m_pendingUploads;
 
         // Host-cached readback buffer
         VkBuffer                            m_readbackBuf  = VK_NULL_HANDLE;

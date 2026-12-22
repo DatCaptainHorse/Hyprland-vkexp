@@ -394,11 +394,7 @@ bool CVKTexture::createInternal2D(uint32_t w, uint32_t h, VkFormat fmt, VkImageU
     }
     m_memoryCount = 1;
     vkBindImageMemory(m_dev->device(), m_image, m_memories[0], 0);
-
-    VkCommandBuffer cmd = m_dev->beginImmediateCmd();
-    transitionToGeneral(cmd, m_image, VK_IMAGE_LAYOUT_UNDEFINED);
-    m_dev->endImmediateCmd(cmd);
-    m_layoutInitialized = true;
+    m_layoutInitialized = false;
     return true;
 }
 
@@ -428,6 +424,27 @@ void CVKTexture::uploadPixels(uint8_t* pixels, uint32_t stride, uint32_t dstX, u
 
     const size_t rowBytes = static_cast<size_t>(copyW) * bpp;
     const size_t total    = rowBytes * copyH;
+
+    // Fast path: zero-stall async SHM upload queued directly into the next frame's command buffer
+    if (const auto asyncStg = m_dev->allocAsyncUpload(total, 16); asyncStg.cpu) {
+        auto* dst = static_cast<uint8_t*>(asyncStg.cpu);
+        for (uint32_t y = 0; y < copyH; ++y) {
+            const uint8_t* srcRow = pixels + static_cast<size_t>(dstY + y) * stride + static_cast<size_t>(dstX) * bpp;
+            std::memcpy(dst + static_cast<size_t>(y) * rowBytes, srcRow, rowBytes);
+        }
+        VkBufferImageCopy region{
+            .bufferOffset     = asyncStg.offset,
+            .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+            .imageOffset      = {static_cast<int32_t>(dstX), static_cast<int32_t>(dstY), 0},
+            .imageExtent      = {copyW, copyH, 1},
+        };
+        const bool needsInit = !m_layoutInitialized;
+        m_layoutInitialized  = true;
+        m_dev->queueImageUpload(m_image, needsInit, {region});
+        return;
+    }
+
+    // Fallback for oversized (>16MB) single uploads: synchronous immediate upload
     if (!m_dev->ensureUploadBuffer(total))
         return;
 
@@ -438,6 +455,10 @@ void CVKTexture::uploadPixels(uint8_t* pixels, uint32_t stride, uint32_t dstX, u
     }
 
     VkCommandBuffer cmd = m_dev->beginImmediateCmd();
+    if (!m_layoutInitialized) {
+        transitionToGeneral(cmd, m_image, VK_IMAGE_LAYOUT_UNDEFINED);
+        m_layoutInitialized = true;
+    }
     VkBufferImageCopy region{
         .bufferOffset     = 0,
         .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
@@ -503,7 +524,36 @@ void CVKTexture::update(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, co
         }
     });
 
-    if (copies.empty() || !m_dev->ensureUploadBuffer(totalBytes))
+    if (copies.empty())
+        return;
+
+    // Fast path: zero-stall async upload queued into next frame's command buffer
+    if (const auto asyncStg = m_dev->allocAsyncUpload(totalBytes, 16); asyncStg.cpu) {
+        auto*                          dstBase = static_cast<uint8_t*>(asyncStg.cpu);
+        std::vector<VkBufferImageCopy> regions;
+        regions.reserve(copies.size());
+
+        for (const auto& c : copies) {
+            const size_t rowBytes = static_cast<size_t>(c.w) * fmtInfo.bytesPerPixel;
+            uint8_t*     dst      = dstBase + c.offset;
+            for (uint32_t y = 0; y < c.h; ++y) {
+                const uint8_t* srcRow = pixels + static_cast<size_t>(c.y + y) * stride + static_cast<size_t>(c.x) * fmtInfo.bytesPerPixel;
+                std::memcpy(dst + static_cast<size_t>(y) * rowBytes, srcRow, rowBytes);
+            }
+            regions.push_back({
+                .bufferOffset     = asyncStg.offset + c.offset,
+                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+                .imageOffset      = {static_cast<int32_t>(c.x), static_cast<int32_t>(c.y), 0},
+                .imageExtent      = {c.w, c.h, 1},
+            });
+        }
+        const bool needsInit = !m_layoutInitialized;
+        m_layoutInitialized  = true;
+        m_dev->queueImageUpload(m_image, needsInit, std::move(regions));
+        return;
+    }
+
+    if (!m_dev->ensureUploadBuffer(totalBytes))
         return;
 
     auto*                          dstBase = static_cast<uint8_t*>(m_dev->uploadMapped());
@@ -526,6 +576,10 @@ void CVKTexture::update(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, co
     }
 
     VkCommandBuffer cmd = m_dev->beginImmediateCmd();
+    if (!m_layoutInitialized) {
+        transitionToGeneral(cmd, m_image, VK_IMAGE_LAYOUT_UNDEFINED);
+        m_layoutInitialized = true;
+    }
     vkCmdCopyBufferToImage(cmd, m_dev->uploadBuffer(), m_image, VK_IMAGE_LAYOUT_GENERAL, static_cast<uint32_t>(regions.size()), regions.data());
     transitionToGeneral(cmd, m_image, VK_IMAGE_LAYOUT_GENERAL);
     m_dev->endImmediateCmd(cmd);
