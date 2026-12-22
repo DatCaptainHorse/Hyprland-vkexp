@@ -1,6 +1,5 @@
 #include "Pass.hpp"
 #include "../SceneResources.hpp"
-#include "../OpenGL.hpp"
 #include "../transformer/Transformer.hpp"
 #include <algorithm>
 #include <ranges>

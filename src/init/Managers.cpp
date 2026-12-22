@@ -52,8 +52,7 @@
 #include "../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../protocols/ProtocolManager.hpp"
 #include "../render/AsyncResourceGatherer.hpp"
-#include "../render/GLRenderer.hpp"
-#include "../render/OpenGL.hpp"
+#include "../render/vk/VKRenderer.hpp"
 #include "../render/decorations/DecorationPositioner.hpp"
 #include "../render/decorations/ToolkitDecorationController.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
@@ -101,7 +100,7 @@ struct SConfigManagerFactory {
 
 struct SRendererFactory {
     static UP<Render::IHyprRenderer> create() {
-        return makeUnique<Render::GL::CHyprGLRenderer>();
+        return makeUnique<Render::VK::CHyprVKRenderer>();
     }
 };
 
@@ -164,7 +163,6 @@ using PriorityStage = CManagerStage<SEmptyManagerStage,                         
                                     >;
 
 using NormalStage = CManagerStage<PriorityStage,                                  //
-                                  SManaged<&Render::GL::gl>,                      //
                                   SManaged<&Render::renderer, SRendererFactory>,  //
                                   SManaged<&PROTO::mgr>,                          //
                                   SManaged<&Seat::mgr>,                           //

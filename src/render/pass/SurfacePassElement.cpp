@@ -1,5 +1,4 @@
 #include "SurfacePassElement.hpp"
-#include "../OpenGL.hpp"
 #include "../../desktop/view/WLSurface.hpp"
 #include "../../desktop/view/window/Window.hpp"
 #include "../../protocols/core/Compositor.hpp"

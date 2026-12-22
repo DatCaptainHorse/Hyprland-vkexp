@@ -8,7 +8,6 @@
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
 #include "../render/scene/SceneSelection.hpp"
-#include "../render/OpenGL.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
 #include "../workspace/HLWorkspace.hpp"

@@ -16,7 +16,6 @@
 #include "../../event/EventBus.hpp"
 #include "../../hyprtoolkit/Host.hpp"
 #include "../../sessionLock/SessionLockManager.hpp"
-#include "../OpenGL.hpp"
 #include "../Renderer.hpp"
 
 using namespace Toolkit;
@@ -114,8 +113,6 @@ void CDecorationController::syncWindow(PHLWINDOW window) {
 void CDecorationController::renderFor(PHLMONITOR monitor) {
     if (m_decorations.empty() || !toolkitAvailable())
         return;
-
-    Render::GL::gl()->makeEGLCurrent();
 
     for (const auto& deco : liveDecorations()) {
         const auto WINDOW = deco->window();

@@ -34,8 +34,6 @@
 #include <fstream>
 #include "ipc/s1/S1.hpp"
 #include "debug/crash/CrashReporter.hpp"
-#include "render/GLRenderer.hpp"
-#include "render/ShaderLoader.hpp"
 #ifdef USES_SYSTEMD
 #include <helpers/SdDaemon.hpp> // for SdNotify
 #endif
@@ -51,7 +49,6 @@
 #include "sessionLock/SessionLockManager.hpp"
 
 #include "config/ConfigManager.hpp"
-#include "render/OpenGL.hpp"
 #include "input/InputManager.hpp"
 #include "animation/AnimationManager.hpp"
 #include "ipc/s2/S2.hpp"
@@ -96,7 +93,6 @@ using namespace Aquamarine;
 using enum NContentType::eContentType;
 using namespace NColorManagement;
 using namespace Desktop::View;
-using namespace Render::GL;
 using namespace Core;
 
 UP<CCompositor>& Core::compositor() {

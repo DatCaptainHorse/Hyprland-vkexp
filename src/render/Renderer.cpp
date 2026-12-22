@@ -64,7 +64,6 @@
 #include "AsyncResourceGatherer.hpp"
 #include "ElementRenderer.hpp"
 #include "Framebuffer.hpp"
-#include "OpenGL.hpp"
 #include "Texture.hpp"
 #include "./pass/PreBlurElement.hpp"
 #include "../protocols/types/SurfaceState.hpp"
@@ -235,10 +234,6 @@ IHyprRenderer::IHyprRenderer() {
 IHyprRenderer::~IHyprRenderer() {
     if (m_cursorTicker)
         wl_event_source_remove(m_cursorTicker);
-}
-
-WP<Render::GL::CHyprOpenGLImpl> IHyprRenderer::glBackend() {
-    return Render::GL::gl();
 }
 
 bool IHyprRenderer::shouldRenderWindow(PHLWINDOW pWindow, PHLMONITOR pMonitor) {
@@ -965,13 +960,13 @@ CTempFramebufferScope IHyprRenderer::bindTempFB(CRenderContext& ctx, SP<IFramebu
 }
 
 CTempFramebufferScope::CTempFramebufferScope(IHyprRenderer& renderer, CRenderContext& ctx, SP<IFramebuffer> fb) :
-    m_renderer(renderer), m_ctx(ctx), m_oldFB(ctx.m_data.currentFB), m_hasBackend(!!renderer.glBackend()), m_bindings(renderer.glBackend()) {
+    m_renderer(renderer), m_ctx(ctx), m_oldFB(ctx.m_data.currentFB) {
     m_renderer.bindFB(m_ctx, std::move(fb));
 }
 
 CTempFramebufferScope::~CTempFramebufferScope() {
     m_ctx.m_data.currentFB = std::move(m_oldFB);
-    if (!m_hasBackend && m_ctx.m_data.currentFB)
+    if (m_ctx.m_data.currentFB)
         m_renderer.bindFB(m_ctx, m_ctx.m_data.currentFB);
 }
 
@@ -1392,9 +1387,8 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
             auto fb = createFB("BGTex scale");
             fb->alloc(monW, monH);
 
-            GL::CFramebufferBindingGuard bindings{glBackend()};
-            auto                         state = ctx.saveDrawState();
-            bindFB(ctx, fb);
+            auto state   = ctx.saveDrawState();
+            auto fbGuard = bindTempFB(ctx, fb);
 
             ctx.m_data.fbSize = Vector2D{monW, monH};
             setProjectionType(ctx, RPT_EXPORT);
@@ -2009,14 +2003,12 @@ void IHyprRenderer::beginBackdropScope(CRenderContext& ctx, SP<SBackdropScope> s
     if (scope->required && !scope->damage.empty() && ctx.m_data.currentFB && ctx.m_data.currentFB->getTexture()) {
         backdrop = getWorkBuffer(ctx);
         if (backdrop) {
-            const auto                   renderTarget = ctx.m_data.currentFB;
-            const auto                   backend      = glBackend();
-            const auto                   savedBlend   = backend && backend->blendEnabled();
+            const auto  renderTarget = ctx.m_data.currentFB;
+            const auto  savedBlend   = blendEnabled();
 
-            GL::CFramebufferBindingGuard bindings{backend};
-            auto                         state = ctx.saveDrawState();
-            CScopeGuard                  restoreBlend{[this, savedBlend] { blend(savedBlend); }};
-            bindFB(ctx, backdrop);
+            auto        state        = ctx.saveDrawState();
+            auto        fbGuard      = bindTempFB(ctx, backdrop);
+            CScopeGuard restoreBlend{[this, savedBlend] { blend(savedBlend); }};
 
             CRegion copyDamage = scope->damage.copy();
             expandBlurDamage(copyDamage);

@@ -76,14 +76,12 @@ using namespace Hyprutils::String;
 #include "../../animation/AnimationManager.hpp"
 #include "../../notification/NotificationOverlay.hpp"
 #include "../../render/Renderer.hpp"
-#include "../../render/OpenGL.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../layout/algorithm/Algorithm.hpp"
 #include "../../layout/algorithm/TiledAlgorithm.hpp"
 #include "../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../../desktop/view/window/Window.hpp"
 
-using namespace Render::GL;
 using namespace IPC::Socket1;
 using eHyprCtlOutputFormat = eOutputFormat;
 
@@ -2105,7 +2103,7 @@ static std::string reloadShaders(eHyprCtlOutputFormat format, std::string reques
     if (vars.size() > 2)
         return "too many args";
 
-    if (Render::GL::gl() && Render::renderer()->reloadShaders(vars.size() == 2 ? vars[1] : ""))
+    if (Render::renderer() && Render::renderer()->reloadShaders(vars.size() == 2 ? vars[1] : ""))
         return format == FORMAT_JSON ? "{\"ok\": true}" : "ok";
     else
         return format == FORMAT_JSON ? "{\"ok\": false}" : "error";

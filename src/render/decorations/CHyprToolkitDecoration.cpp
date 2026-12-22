@@ -26,7 +26,6 @@
 #include "../../output/Monitor.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../Framebuffer.hpp"
-#include "../OpenGL.hpp"
 #include "../Renderer.hpp"
 #include "../WindowRenderPresentation.hpp"
 #include "../pass/TexPassElement.hpp"
@@ -218,7 +217,6 @@ void CHyprToolkitDecoration::renderIfNeeded() {
     // before rendering: animations request their next frame while rendering
     m_needsRender = false;
 
-    GL::CFramebufferBindingGuard guard(Render::renderer()->glBackend());
     m_framebuffer->bind();
 
     try {

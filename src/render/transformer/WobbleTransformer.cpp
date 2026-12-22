@@ -9,7 +9,6 @@
 #include "../../fullscreen/FullscreenController.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../animation/AnimationManager.hpp"
-#include "../OpenGL.hpp"
 #include "../Renderer.hpp"
 #include "../pass/ClearPassElement.hpp"
 
@@ -97,24 +96,11 @@ SWindowTransformBuffer CWobbleTransformer::transform(CRenderContext& ctx, const 
             .success     = false,
         };
 
-    GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-    auto                         state      = ctx.saveDrawState();
-    auto&                        renderData = ctx.m_data;
-    Render::renderer()->bindFB(ctx, OUT);
-    renderData.damage = CRegion{0, 0, sc<int>(OUTPUTCANVAS.w), sc<int>(OUTPUTCANVAS.h)};
-    renderData.fbSize = OUTPUTCANVAS.size();
-    Render::renderer()->setProjectionType(ctx, RPT_EXPORT);
-
-    Render::renderer()->draw(ctx, CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)});
-    Render::GL::gl()->renderTextureMesh(ctx, in.framebuffer->getTexture(), LOCALOUTPUTBOX, VERTICES,
-                                        GL::CHyprOpenGLImpl::STextureRenderData{
-                                            .damage        = &renderData.damage,
-                                            .a             = 1.F,
-                                            .allowCustomUV = true,
-                                        });
+    // Mesh wobble transform is not wired on the VK14 renderer yet; pass through unmodified.
     return {
-        .framebuffer = OUT,
-        .box         = OUTPUTCANVAS,
+        .framebuffer = in.framebuffer,
+        .box         = in.box,
+        .success     = false,
     };
 }
 

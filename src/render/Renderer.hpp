@@ -9,7 +9,6 @@
 #include <optional>
 #include <vector>
 #include <utility>
-#include "OpenGL.hpp"
 #include "blur/Provider.hpp"
 #include "./SyncFDManager.hpp"
 #include "./pass/Pass.hpp"
@@ -39,16 +38,16 @@
 #include "Texture.hpp"
 
 #include <hyprgraphics/resource/resources/TextResource.hpp>
+#include <hyprgraphics/resource/resources/ImageResource.hpp>
+#include <cairo/cairo.h>
 #include "../helpers/memory/ManagerRegistry.hpp"
+#include "../debug/TracyDefines.hpp"
 
 namespace Event {
     class CEventBus;
 }
 namespace EventLoop {
     class CEventLoopManager;
-}
-namespace Render::GL {
-    class CHyprOpenGLImpl;
 }
 namespace Config {
     class IConfigManager;
@@ -92,14 +91,12 @@ namespace Render {
         CTempFramebufferScope& operator=(const CTempFramebufferScope&) = delete;
 
       private:
-        IHyprRenderer&               m_renderer;
-        CRenderContext&              m_ctx;
-        SP<IFramebuffer>             m_oldFB;
-        bool                         m_hasBackend = false;
-        GL::CFramebufferBindingGuard m_bindings;
+        IHyprRenderer&   m_renderer;
+        CRenderContext&  m_ctx;
+        SP<IFramebuffer> m_oldFB;
     };
 
-    class IHyprRenderer : public Core::Manager<Event::CEventBus, EventLoop::CEventLoopManager, Render::GL::CHyprOpenGLImpl, Config::IConfigManager> {
+    class IHyprRenderer : public Core::Manager<Event::CEventBus, EventLoop::CEventLoopManager, Config::IConfigManager> {
       public:
         IHyprRenderer();
         virtual ~IHyprRenderer();
@@ -109,8 +106,13 @@ namespace Render {
             RT_VK = 2,
         };
 
-        virtual eType                   type() = 0;
-        WP<Render::GL::CHyprOpenGLImpl> glBackend();
+        virtual eType type() = 0;
+        virtual Vector2D maxTextureSize() const {
+            return {16384, 16384};
+        }
+        virtual bool blendEnabled() const {
+            return true;
+        }
 
         void                            renderMonitor(PHLMONITOR pMonitor, bool commit = true);
         void                            arrangeLayersForMonitor(const MONITORID&);
@@ -354,7 +356,6 @@ namespace Render {
         SP<EventLoop::CEventLoopTimer> m_renderUnfocusedTimer;
 
         friend class CRenderPass;
-        friend class Render::GL::CHyprOpenGLImpl;
         friend class Screenshare::CScreenshareFrame;
         friend class Input::CInputManager;
         friend class Pointer::CPointerManager;

@@ -5,7 +5,6 @@
 
 #include "../Compositor.hpp"
 #include "../debug/log/Logger.hpp"
-#include "../render/OpenGL.hpp"
 #include "../render/Renderer.hpp"
 
 using namespace Toolkit;
@@ -29,9 +28,6 @@ void CHost::init() {
         LOG(Log::WARN, "[hyprtoolkit] the embedded backend requires the GL renderer, toolkit decorations are unavailable");
         return;
     }
-
-    // the backend borrows the current context
-    Render::GL::gl()->makeEGLCurrent();
 
     Hyprtoolkit::IBackend::SBackendCreationData common;
     common.pLogConnection = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger()->hu());
@@ -57,9 +53,6 @@ void CHost::destroy() {
         return;
 
     m_events.destroy.emit();
-
-    if (Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
 
     m_backend->destroy();
     m_backend.reset();

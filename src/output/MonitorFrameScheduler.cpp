@@ -5,7 +5,6 @@
 #include "../eventLoop/EventLoopManager.hpp"
 #include "OutputCommitCoordinator.hpp"
 
-using namespace Render::GL;
 using namespace Monitor;
 
 CMonitorFrameScheduler::CMonitorFrameScheduler(PHLMONITOR m) : m_monitor(m) {

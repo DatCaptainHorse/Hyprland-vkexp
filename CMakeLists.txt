@@ -33,14 +33,14 @@ set(CMAKE_MESSAGE_LOG_LEVEL "STATUS")
 
 message(STATUS "Gathering git info")
 
-# Make shader files includable
-execute_process(COMMAND ./scripts/generateShaderIncludes.sh
+# Compile Vulkan 1.4 Slang shaders into embedded SPIR-V headers
+execute_process(COMMAND ./scripts/compileVKShaders.sh
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 RESULT_VARIABLE HYPR_SHADER_GEN_RESULT)
 if(NOT HYPR_SHADER_GEN_RESULT EQUAL 0)
   message(
     FATAL_ERROR
-      "Failed to generate shader includes (scripts/generateShaderIncludes.sh), exit code: ${HYPR_SHADER_GEN_RESULT}"
+      "Failed to compile Vulkan Slang shaders (scripts/compileVKShaders.sh), exit code: ${HYPR_SHADER_GEN_RESULT}"
   )
 endif()
 
@@ -138,8 +138,7 @@ message(STATUS "Checking deps...")
 
 find_package(Threads REQUIRED)
 
-set(GLES_VERSION "GLES3")
-find_package(OpenGL REQUIRED COMPONENTS ${GLES_VERSION})
+find_package(Vulkan 1.4 REQUIRED)
 
 find_package(glaze QUIET)
 if(NOT CMAKE_SYSTEM_NAME MATCHES "OpenBSD")
@@ -546,11 +545,7 @@ function(protocolWayland)
   set(PROTOCOL_SOURCES "${PROTOCOL_SOURCES}" PARENT_SCOPE)
 endfunction()
 
-if(TARGET OpenGL::GL)
-  target_link_libraries(hyprland_lib PUBLIC OpenGL::EGL OpenGL::GL Threads::Threads)
-else()
-  target_link_libraries(hyprland_lib PUBLIC OpenGL::EGL OpenGL::GLES3 Threads::Threads)
-endif()
+target_link_libraries(hyprland_lib PUBLIC Vulkan::Vulkan Threads::Threads)
 
 pkg_check_modules(hyprland_protocols_dep REQUIRED hyprland-protocols>=0.8.0)
 pkg_get_variable(HYPRLAND_PROTOCOLS hyprland-protocols pkgdatadir)
