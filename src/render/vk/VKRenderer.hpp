@@ -97,8 +97,11 @@ namespace Render::VK {
         VkRect2D                       m_lastScissor    = {};
         bool                           m_hasLastScissor = false;
 
-        // Unified single-draw GPU-pointer batch (coalesces Rect + Tex/CM + Border across all damage rects into 1 vkCmdDraw!)
-        bool                               m_uberBlend = true;
+        // Unified single-draw GPU-pointer batch (coalesces Rect + Tex/CM + Border across all damage rects into 1 vkCmdDraw or 1 compute dispatch!)
+        bool                               m_useComputePath  = false;
+        bool                               m_uberBlend       = true;
+        bool                               m_uberCanCompute  = true;
+        CVKFramebuffer*                    m_batchTarget     = nullptr;
         std::vector<Shaders::SVKUberItem>  m_uberBatch;
 
         std::vector<SSurfaceBufferUse>     m_pendingBufferUses;

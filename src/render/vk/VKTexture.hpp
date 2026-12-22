@@ -26,6 +26,7 @@ namespace Render::VK {
         VkImageView  attachmentView();
         VkFormat     vkFormat() const;
         uint32_t     descriptorIndex() const;
+        uint32_t     storageDescriptorIndex() const;
         size_t       lutSize() const;
         bool         layoutInitialized() const;
         void         markLayoutInitialized();
@@ -42,9 +43,11 @@ namespace Render::VK {
         uint32_t                       m_memoryCount     = 0;
         VkImageView                    m_attachmentView  = VK_NULL_HANDLE;
         VkFormat                       m_vkFormat        = VK_FORMAT_UNDEFINED;
-        uint32_t                       m_descriptorIndex = 0;
-        bool                           m_isDMA             = false;
-        bool                           m_is3DLut           = false;
+        uint32_t                       m_descriptorIndex        = 0;
+        uint32_t                       m_storageDescriptorIndex = 0;
+        bool                           m_supportsStorage        = false;
+        bool                           m_isDMA                  = false;
+        bool                           m_is3DLut                = false;
         bool                           m_layoutInitialized = false;
         size_t                         m_lutSize           = 0;
     };

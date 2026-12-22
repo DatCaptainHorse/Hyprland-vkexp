@@ -108,7 +108,8 @@ namespace Render::VK {
         std::vector<uint64_t>               getDRMFormatModifiers(DRMFormat format) const;
 
         // Descriptor heap management (NoGraphicsAPI style)
-        uint32_t                            allocImageDescriptor(const VkImageViewCreateInfo& viewCI, VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL);
+        uint32_t                            allocImageDescriptor(const VkImageViewCreateInfo& viewCI, VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL,
+                                                                 VkDescriptorType type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
         void                                freeImageDescriptor(uint32_t slot);
         void                                bindDescriptorHeaps(VkCommandBuffer cmd) const;
         void                                pushRootAddress(VkCommandBuffer cmd, VkDeviceAddress rootAddr) const;
@@ -160,8 +161,10 @@ namespace Render::VK {
         void                                deferDelete(std::function<void()> fn);
         void                                flushDeferredDeletes(bool forceAll = false);
 
-        // Graphics pipelines (VK_EXT_descriptor_heap + Dynamic Rendering, cached by kind/format/blend)
+        // Graphics & Compute pipelines (VK_EXT_descriptor_heap + Dynamic Rendering)
         VkPipeline                          getPipeline(eVKPipelineKind kind, VkFormat colorFormat, bool blendEnabled);
+        VkPipeline                          computePipeline();
+        bool                                supportsStorageForModifier(VkFormat fmt, uint64_t modifier) const;
 
         // Timestamp query helpers
         void                                writeTimestamp(VkCommandBuffer cmd, VkPipelineStageFlagBits2 stage, bool isEnd);
@@ -262,7 +265,8 @@ namespace Render::VK {
         std::deque<SVKDeferredDelete>       m_deferredDeletes;
 
         // Pipeline cache
-        VkPipelineCache                     m_pipelineCache = VK_NULL_HANDLE;
+        VkPipelineCache                     m_pipelineCache   = VK_NULL_HANDLE;
+        VkPipeline                          m_computePipeline = VK_NULL_HANDLE;
         std::unordered_map<uint64_t, VkPipeline> m_pipelines;
 
         // Cached supported DRM formats & modifiers

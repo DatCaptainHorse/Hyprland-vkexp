@@ -163,10 +163,21 @@ struct SVKUberRoot {
     vk_u32              itemCount;
 };
 
+struct SVKComputeRoot {
+    VK_PTR(SVKUberItem) items;
+    vk_u32              itemCount;
+    vk_u32              dstStorageIndex;
+    vk_u32              originX;
+    vk_u32              originY;
+    vk_u32              extentW;
+    vk_u32              extentH;
+};
+
 #ifndef __SLANG__
 static_assert(sizeof(SVKRectRoot) == 16);
 static_assert(sizeof(SVKTexRoot) == 16);
 static_assert(sizeof(SVKBorderRoot) == 16);
 static_assert(sizeof(SVKUberRoot) == 16);
+static_assert(sizeof(SVKComputeRoot) == 32);
 } // namespace Render::VK::Shaders
 #endif

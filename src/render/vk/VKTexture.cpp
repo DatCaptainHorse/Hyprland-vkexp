@@ -111,8 +111,13 @@ CVKTexture::CVKTexture(CVKDevice* dev, const Aquamarine::SDMABUFAttrs& attrs, bo
     };
 
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    if (forRenderTarget)
+    if (forRenderTarget) {
         usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (m_dev->supportsStorageForModifier(m_vkFormat, hasModifier ? attrs.modifier : DRM_FORMAT_MOD_INVALID)) {
+            usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+            m_supportsStorage = true;
+        }
+    }
 
     // Check if planes share the same underlying DMA-BUF (non-disjoint) or separate FDs
     bool disjoint = false;
@@ -331,6 +336,11 @@ void CVKTexture::destroyResources() {
         m_dev->freeImageDescriptor(m_descriptorIndex);
         m_descriptorIndex = 0;
     }
+    if (m_storageDescriptorIndex != 0) {
+        m_dev->freeImageDescriptor(m_storageDescriptorIndex);
+        m_storageDescriptorIndex = 0;
+    }
+    m_supportsStorage = false;
 
     VkImage                       img  = m_image;
     VkImageView                   view = m_attachmentView;
@@ -415,7 +425,9 @@ void CVKTexture::registerSampledDescriptor() {
             .layerCount     = 1,
         },
     };
-    m_descriptorIndex = m_dev->allocImageDescriptor(viewCI, VK_IMAGE_LAYOUT_GENERAL);
+    m_descriptorIndex = m_dev->allocImageDescriptor(viewCI, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+    if (m_supportsStorage && !m_is3DLut)
+        m_storageDescriptorIndex = m_dev->allocImageDescriptor(viewCI, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
 }
 
 void CVKTexture::uploadPixels(uint8_t* pixels, uint32_t stride, uint32_t dstX, uint32_t dstY, uint32_t copyW, uint32_t copyH, uint32_t bpp) {
@@ -485,8 +497,12 @@ void CVKTexture::allocate(const Vector2D& size, uint32_t drmFormat) {
     m_opaque    = !fmtInfo.hasAlpha;
     m_type      = m_opaque ? TEXTURE_RGBX : TEXTURE_RGBA;
 
-    if (!createInternal2D(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), fmtInfo.vkFormat,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (m_dev->supportsStorageForModifier(fmtInfo.vkFormat, DRM_FORMAT_MOD_INVALID)) {
+        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        m_supportsStorage = true;
+    }
+    if (!createInternal2D(static_cast<uint32_t>(size.x), static_cast<uint32_t>(size.y), fmtInfo.vkFormat, usage))
         return;
 
     registerSampledDescriptor();
@@ -624,6 +640,10 @@ VkFormat CVKTexture::vkFormat() const {
 
 uint32_t CVKTexture::descriptorIndex() const {
     return m_descriptorIndex;
+}
+
+uint32_t CVKTexture::storageDescriptorIndex() const {
+    return m_storageDescriptorIndex;
 }
 
 size_t CVKTexture::lutSize() const {

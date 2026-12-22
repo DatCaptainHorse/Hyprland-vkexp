@@ -87,7 +87,7 @@ float4 rectFrag(RectVSOut i) : SV_Target {
 // ============================================================================
 // TEXTURE / SURFACE SHADER (Instanced via GPU pointer + Descriptor Heap)
 // ============================================================================
-#if defined(SHADER_TEX) || defined(SHADER_UBER)
+#if defined(SHADER_TEX) || defined(SHADER_UBER) || defined(SHADER_COMPUTE)
 static const uint CM_TF_LINEAR     = 0u;
 static const uint CM_TF_BT1886     = 1u;
 static const uint CM_TF_GAMMA22    = 2u;
@@ -277,10 +277,11 @@ float4 texFrag(TexVSOut i) : SV_Target {
 }
 #endif
 
+
 // ============================================================================
 // BORDER SHADER (Dual-gradient lerp + rounded outer/inner SDF)
 // ============================================================================
-#if defined(SHADER_BORDER) || defined(SHADER_UBER)
+#if defined(SHADER_BORDER) || defined(SHADER_UBER) || defined(SHADER_COMPUTE)
 float4 sampleGradient(float2 uv, float angle, uint count, float4 colors[8]) {
     if (count <= 1u)
         return colors[0];
@@ -451,5 +452,124 @@ float4 uberFrag(UberVSOut i) : SV_Target {
     }
 
     return pix * totalA;
+}
+#endif
+
+// ============================================================================
+// FRONT-TO-BACK 8x8 TILE COMPUTE COMPOSITOR (Zero-overdraw early-out!)
+// ============================================================================
+#ifdef SHADER_COMPUTE
+[[vk::binding(0, 0)]] ConstantBuffer<SVKComputeRoot> compRoot;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void composeCompute(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x >= compRoot.extentW || tid.y >= compRoot.extentH)
+        return;
+
+    uint2  px   = uint2(compRoot.originX + tid.x, compRoot.originY + tid.y);
+    float2 pos  = float2(px) + float2(0.5, 0.5);
+
+    float3 accumRGB = float3(0.0, 0.0, 0.0);
+    float  accumA   = 0.0;
+
+    // Walk front-to-back and stop as soon as the pixel becomes opaque!
+    for (int idx = int(compRoot.itemCount) - 1; idx >= 0; --idx) {
+        SVKUberItem item = compRoot.items[uint(idx)];
+
+        if (pos.x < item.clipRect.x || pos.y < item.clipRect.y || pos.x >= item.clipRect.z || pos.y >= item.clipRect.w)
+            continue;
+        if (pos.x < item.topLeft.x || pos.y < item.topLeft.y || pos.x >= item.topLeft.x + item.fullSize.x || pos.y >= item.topLeft.y + item.fullSize.y)
+            continue;
+
+        float4 src = float4(0.0, 0.0, 0.0, 0.0);
+        float2 localUV = (pos - item.topLeft) / max(item.fullSize, float2(1.0, 1.0));
+
+        if (item.kind == VK_UBER_KIND_RECT) {
+            float a = roundedRectAlpha(pos, item.topLeft, item.fullSize, item.radii, item.roundingPower);
+            if (a <= 0.0)
+                continue;
+            src = item.color * a;
+        } else if (item.kind == VK_UBER_KIND_BORDER) {
+            SVKBorderGradData bg = *item.borderGrad;
+            float  outerA        = roundedRectAlpha(pos, item.topLeft, item.fullSize, bg.outerRadii, item.roundingPower);
+            float2 innerTL       = item.topLeft + float2(bg.borderSize, bg.borderSize);
+            float2 innerSize     = max(item.fullSize - float2(bg.borderSize * 2.0, bg.borderSize * 2.0), float2(0.0, 0.0));
+            float  innerA        = roundedRectAlpha(pos, innerTL, innerSize, item.radii, item.roundingPower);
+            float  mask          = clamp(outerA - innerA, 0.0, 1.0) * item.alpha;
+            if (mask <= 0.0)
+                continue;
+
+            float4 col = sampleGradient(localUV, bg.angle1, bg.grad1Count, bg.grad1);
+            if (bg.grad2Count > 0u && bg.lerp > 0.0) {
+                float4 col2 = sampleGradient(localUV, bg.angle2, bg.grad2Count, bg.grad2);
+                col         = lerp(col, col2, bg.lerp);
+            }
+            src = float4(col.rgb * col.a, col.a) * mask;
+        } else {
+            float2            uv   = lerp(item.uvRect.xy, item.uvRect.zw, localUV);
+            Texture2D<float4> tex  = gpu_texture<Texture2D<float4>>(NonUniformResourceIndex(item.texIndex));
+            SamplerState      samp = gpu_sampler(NonUniformResourceIndex(item.samplerIndex));
+            float4            pix  = tex.SampleLevel(samp, uv, 0.0);
+
+            if ((item.flags & VK_TEX_FLAG_OPAQUE) != 0u)
+                pix.a = 1.0;
+            if ((item.flags & VK_TEX_FLAG_DISCARD_A) != 0u && pix.a <= item.discardOpacity)
+                continue;
+
+            float roundA = roundedRectAlpha(pos, item.topLeft, item.fullSize, item.radii, item.roundingPower);
+            float totalA = item.alpha * roundA;
+            if (totalA <= 0.0)
+                continue;
+
+            if ((item.flags & VK_TEX_FLAG_HAS_CM) != 0u) {
+                float  srcA = pix.a;
+                float  finA = srcA * totalA;
+                float3 rgb  = pix.rgb / max(srcA, 0.001);
+                rgb         = toLinearRGB(rgb, item.srcTF, item.bt1886Black);
+
+                if ((item.flags & VK_TEX_FLAG_HAS_LUT3D) != 0u && item.lut3DIndex != 0u && item.lut3DSize > 1.0) {
+                    Texture3D<float4> lut   = gpu_texture<Texture3D<float4>>(NonUniformResourceIndex(item.lut3DIndex));
+                    SamplerState      lSamp = gpu_sampler(0u);
+                    float3            x     = pow(clamp(rgb, float3(0.0), float3(1.0)), float3(1.0 / 2.2));
+                    float3            coord = (x * (item.lut3DSize - 1.0) + 0.5) / item.lut3DSize;
+                    rgb                     = lut.SampleLevel(lSamp, coord, 0.0).rgb;
+                } else {
+                    rgb = float3(dot(item.colorMat0.xyz, rgb), dot(item.colorMat1.xyz, rgb), dot(item.colorMat2.xyz, rgb));
+                    if (item.srcTF != CM_TF_LINEAR)
+                        rgb = rgb * (item.srcTFRange.y - item.srcTFRange.x) + item.srcTFRange.x;
+                    if (item.dstTF != CM_TF_LINEAR) {
+                        rgb = (rgb - item.dstTFRange.x) / max(item.dstTFRange.y - item.dstTFRange.x, 0.0001);
+                        rgb = fromLinearRGB(rgb, item.dstTF, item.bt1886Black);
+                    }
+                    if ((item.flags & VK_TEX_FLAG_HAS_SDR_MOD) != 0u) {
+                        if (item.sdrSaturation != 1.0) {
+                            float Y = dot(rgb, item.dstPrimariesY.xyz);
+                            rgb     = lerp(float3(Y, Y, Y), rgb, item.sdrSaturation);
+                        }
+                        rgb *= item.sdrBrightness;
+                    }
+                }
+                src = float4(rgb * finA, finA);
+            } else {
+                src = pix * totalA;
+            }
+        }
+
+        // Front-to-back premultiplied alpha accumulation
+        float invA = 1.0 - accumA;
+        accumRGB += invA * src.rgb;
+        accumA   += invA * src.a;
+        if (accumA >= 0.999)
+            break;
+    }
+
+    RWTexture2D<float4> dst = gpu_texture<RWTexture2D<float4>>(compRoot.dstStorageIndex);
+    if (accumA < 0.999) {
+        float4 bg = dst[px];
+        accumRGB += (1.0 - accumA) * bg.rgb;
+        accumA   += (1.0 - accumA) * bg.a;
+    }
+    dst[px] = float4(accumRGB, accumA);
 }
 #endif
