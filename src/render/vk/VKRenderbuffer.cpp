@@ -5,7 +5,7 @@
 
 using namespace Render::VK;
 
-CVKRenderbuffer::CVKRenderbuffer(CVKDevice* dev, SP<Aquamarine::IBuffer> buffer, uint32_t format) : IRenderbuffer(buffer, format), m_dev(dev) {
+CVKRenderbuffer::CVKRenderbuffer(SP<CVKDevice> dev, SP<Aquamarine::IBuffer> buffer, uint32_t format) : IRenderbuffer(buffer, format), m_dev(std::move(dev)) {
     if (!m_dev || !m_dev->ok() || !buffer)
         return;
 

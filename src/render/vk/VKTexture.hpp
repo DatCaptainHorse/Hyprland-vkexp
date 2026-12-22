@@ -10,11 +10,11 @@
 namespace Render::VK {
     class CVKTexture : public Render::ITexture {
       public:
-        CVKTexture(CVKDevice* dev, bool opaque = false);
-        CVKTexture(CVKDevice* dev, uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy = false, bool opaque = false);
-        CVKTexture(CVKDevice* dev, const Aquamarine::SDMABUFAttrs& attrs, bool opaque = false, const NColorManagement::SColorRepresentation& representation = {},
+        CVKTexture(SP<CVKDevice> dev, bool opaque = false);
+        CVKTexture(SP<CVKDevice> dev, uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy = false, bool opaque = false);
+        CVKTexture(SP<CVKDevice> dev, const Aquamarine::SDMABUFAttrs& attrs, bool opaque = false, const NColorManagement::SColorRepresentation& representation = {},
                    bool forRenderTarget = false);
-        CVKTexture(CVKDevice* dev, std::span<const float> lut3D, size_t N);
+        CVKTexture(SP<CVKDevice> dev, std::span<const float> lut3D, size_t N);
         ~CVKTexture() override;
 
         void         allocate(const Vector2D& size, uint32_t drmFormat = 0) override;
@@ -37,7 +37,7 @@ namespace Render::VK {
         void         registerSampledDescriptor();
         void         uploadPixels(uint8_t* pixels, uint32_t stride, uint32_t dstX, uint32_t dstY, uint32_t copyW, uint32_t copyH, uint32_t bpp);
 
-        CVKDevice*                     m_dev             = nullptr;
+        SP<CVKDevice>                  m_dev;
         VkImage                        m_image           = VK_NULL_HANDLE;
         std::array<VkDeviceMemory, 4>  m_memories        = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
         uint32_t                       m_memoryCount     = 0;

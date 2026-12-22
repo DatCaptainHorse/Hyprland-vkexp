@@ -7,13 +7,13 @@
 namespace Render::VK {
     class CVKRenderbuffer : public Render::IRenderbuffer {
       public:
-        CVKRenderbuffer(CVKDevice* dev, SP<Aquamarine::IBuffer> buffer, uint32_t format);
+        CVKRenderbuffer(SP<CVKDevice> dev, SP<Aquamarine::IBuffer> buffer, uint32_t format);
         ~CVKRenderbuffer() override;
 
         void bind() override;
         void unbind() override;
 
       private:
-        CVKDevice* m_dev = nullptr;
+        SP<CVKDevice> m_dev;
     };
 }

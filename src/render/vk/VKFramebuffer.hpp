@@ -7,7 +7,7 @@
 namespace Render::VK {
     class CVKFramebuffer : public Render::IFramebuffer {
       public:
-        CVKFramebuffer(CVKDevice* dev, const std::string& name = "");
+        CVKFramebuffer(SP<CVKDevice> dev, const std::string& name = "");
         ~CVKFramebuffer() override;
 
         void           release() override;
@@ -22,7 +22,7 @@ namespace Render::VK {
         bool internalAlloc(int w, int h, DRMFormat format = DRM_FORMAT_ARGB8888) override;
 
       private:
-        CVKDevice*     m_dev = nullptr;
+        SP<CVKDevice>  m_dev;
         SP<CVKTexture> m_vkTex;
     };
 }

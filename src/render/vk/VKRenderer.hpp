@@ -84,7 +84,7 @@ namespace Render::VK {
         void              setScissor(const VkRect2D& sc);
         void              submitBufferUses(int outSyncFD, std::vector<SSurfaceBufferUse> uses, PHLMONITOR inFenceMonitor, const std::function<void()>& renderingDoneCallback);
 
-        UP<CVKDevice>                  m_dev;
+        SP<CVKDevice>                  m_dev;
         UP<CVKElementRenderer>         m_elementRenderer;
 
         VkCommandBuffer                m_cmd            = VK_NULL_HANDLE;
