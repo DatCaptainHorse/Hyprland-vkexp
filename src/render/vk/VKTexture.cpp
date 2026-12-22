@@ -35,13 +35,13 @@ static void transitionToGeneral(VkCommandBuffer cmd, VkImage image, VkImageLayou
     vkCmdPipelineBarrier2(cmd, &dep);
 }
 
-CVKTexture::CVKTexture(CVKDevice* dev, bool opaque) : m_dev(dev) {
+CVKTexture::CVKTexture(SP<CVKDevice> dev, bool opaque) : m_dev(std::move(dev)) {
     m_opaque = opaque;
     m_type   = opaque ? TEXTURE_RGBX : TEXTURE_RGBA;
 }
 
-CVKTexture::CVKTexture(CVKDevice* dev, uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy, bool opaque) :
-    ITexture(drmFormat, pixels, stride, size, keepDataCopy, opaque), m_dev(dev) {
+CVKTexture::CVKTexture(SP<CVKDevice> dev, uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy, bool opaque) :
+    ITexture(drmFormat, pixels, stride, size, keepDataCopy, opaque), m_dev(std::move(dev)) {
     if (!m_dev || !m_dev->ok() || size.x <= 0 || size.y <= 0)
         return;
 
@@ -68,8 +68,8 @@ CVKTexture::CVKTexture(CVKDevice* dev, uint32_t drmFormat, uint8_t* pixels, uint
     registerSampledDescriptor();
 }
 
-CVKTexture::CVKTexture(CVKDevice* dev, const Aquamarine::SDMABUFAttrs& attrs, bool opaque, const NColorManagement::SColorRepresentation& representation, bool forRenderTarget) :
-    m_dev(dev) {
+CVKTexture::CVKTexture(SP<CVKDevice> dev, const Aquamarine::SDMABUFAttrs& attrs, bool opaque, const NColorManagement::SColorRepresentation& representation, bool forRenderTarget) :
+    m_dev(std::move(dev)) {
     if (!m_dev || !m_dev->ok() || attrs.size.x <= 0 || attrs.size.y <= 0 || attrs.planes <= 0)
         return;
 
@@ -255,7 +255,7 @@ CVKTexture::CVKTexture(CVKDevice* dev, const Aquamarine::SDMABUFAttrs& attrs, bo
     registerSampledDescriptor();
 }
 
-CVKTexture::CVKTexture(CVKDevice* dev, std::span<const float> lut3D, size_t N) : ITexture(lut3D, N), m_dev(dev), m_is3DLut(true), m_lutSize(N) {
+CVKTexture::CVKTexture(SP<CVKDevice> dev, std::span<const float> lut3D, size_t N) : ITexture(lut3D, N), m_dev(std::move(dev)), m_is3DLut(true), m_lutSize(N) {
     if (!m_dev || !m_dev->ok() || N == 0 || lut3D.size() < N * N * N * 3)
         return;
 

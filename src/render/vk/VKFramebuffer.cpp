@@ -7,7 +7,7 @@
 
 using namespace Render::VK;
 
-CVKFramebuffer::CVKFramebuffer(CVKDevice* dev, const std::string& name) : IFramebuffer(name), m_dev(dev) {
+CVKFramebuffer::CVKFramebuffer(SP<CVKDevice> dev, const std::string& name) : IFramebuffer(name), m_dev(std::move(dev)) {
     ;
 }
 

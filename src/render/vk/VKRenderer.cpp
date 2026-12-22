@@ -37,7 +37,7 @@ static inline bool hasRounding(const Math::SCornerRadii& r) {
     return r.topLeft > 0.f || r.topRight > 0.f || r.bottomRight > 0.f || r.bottomLeft > 0.f;
 }
 
-CHyprVKRenderer::CHyprVKRenderer() : IHyprRenderer(), m_dev(makeUnique<CVKDevice>()), m_elementRenderer(makeUnique<CVKElementRenderer>(this)) {
+CHyprVKRenderer::CHyprVKRenderer() : IHyprRenderer(), m_dev(makeShared<CVKDevice>()), m_elementRenderer(makeUnique<CVKElementRenderer>(this)) {
     RASSERT(m_dev && m_dev->ok(), "[VK14] Failed to initialize Vulkan 1.4 device");
 
     m_nvidia   = m_dev->isNvidia();
@@ -939,40 +939,40 @@ WP<IElementRenderer> CHyprVKRenderer::elementRenderer() {
 }
 
 SP<ITexture> CHyprVKRenderer::createStencilTexture(const int width, const int height) {
-    return makeShared<CVKTexture>(m_dev.get(), false);
+    return makeShared<CVKTexture>(m_dev, false);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(bool opaque) {
-    return makeShared<CVKTexture>(m_dev.get(), opaque);
+    return makeShared<CVKTexture>(m_dev, opaque);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy, bool opaque) {
-    return makeShared<CVKTexture>(m_dev.get(), drmFormat, pixels, stride, size, keepDataCopy, opaque);
+    return makeShared<CVKTexture>(m_dev, drmFormat, pixels, stride, size, keepDataCopy, opaque);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(const Aquamarine::SDMABUFAttrs& attrs, bool opaque, const NColorManagement::SColorRepresentation& representation) {
-    return makeShared<CVKTexture>(m_dev.get(), attrs, opaque, representation, false);
+    return makeShared<CVKTexture>(m_dev, attrs, opaque, representation, false);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(const int width, const int height, unsigned char* const data) {
-    return makeShared<CVKTexture>(m_dev.get(), DRM_FORMAT_ABGR8888, data, static_cast<uint32_t>(width * 4), Vector2D{static_cast<double>(width), static_cast<double>(height)},
+    return makeShared<CVKTexture>(m_dev, DRM_FORMAT_ABGR8888, data, static_cast<uint32_t>(width * 4), Vector2D{static_cast<double>(width), static_cast<double>(height)},
                                   false, false);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(cairo_surface_t* cairo) {
     if (!cairo)
-        return makeShared<CVKTexture>(m_dev.get(), false);
+        return makeShared<CVKTexture>(m_dev, false);
 
     cairo_surface_flush(cairo);
     const int      w      = cairo_image_surface_get_width(cairo);
     const int      h      = cairo_image_surface_get_height(cairo);
     const uint32_t stride = static_cast<uint32_t>(cairo_image_surface_get_stride(cairo));
     auto*          data   = cairo_image_surface_get_data(cairo);
-    return makeShared<CVKTexture>(m_dev.get(), DRM_FORMAT_ARGB8888, data, stride, Vector2D{static_cast<double>(w), static_cast<double>(h)}, false, false);
+    return makeShared<CVKTexture>(m_dev, DRM_FORMAT_ARGB8888, data, stride, Vector2D{static_cast<double>(w), static_cast<double>(h)}, false, false);
 }
 
 SP<ITexture> CHyprVKRenderer::createTexture(std::span<const float> lut3D, size_t N) {
-    return makeShared<CVKTexture>(m_dev.get(), lut3D, N);
+    return makeShared<CVKTexture>(m_dev, lut3D, N);
 }
 
 bool CHyprVKRenderer::explicitSyncSupported() {
@@ -992,7 +992,7 @@ std::vector<uint64_t> CHyprVKRenderer::getDRMFormatModifiers(DRMFormat format) {
 }
 
 SP<IFramebuffer> CHyprVKRenderer::createFB(const std::string& name) {
-    return makeShared<CVKFramebuffer>(m_dev.get(), name);
+    return makeShared<CVKFramebuffer>(m_dev, name);
 }
 
 void CHyprVKRenderer::disableScissor() {
@@ -1069,5 +1069,5 @@ void CHyprVKRenderer::renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off)
 }
 
 SP<IRenderbuffer> CHyprVKRenderer::getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer> buffer, uint32_t fmt) {
-    return makeShared<CVKRenderbuffer>(m_dev.get(), buffer, fmt);
+    return makeShared<CVKRenderbuffer>(m_dev, buffer, fmt);
 }
