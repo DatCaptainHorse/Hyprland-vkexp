@@ -51,8 +51,9 @@ CVKDevice::CVKDevice() {
     m_ok = true;
     const double initUs = std::chrono::duration<double, std::micro>(CRenderStats::Clock::now() - initStart).count();
     renderStats().recordInitTimeUs(initUs);
-    LOG(Log::DEBUG, "[VK14] Initialized on {} (Vulkan {}.{}.{}, unifiedLayouts={}, init={:.2f}ms)", m_props.deviceName, VK_API_VERSION_MAJOR(m_props.apiVersion),
-        VK_API_VERSION_MINOR(m_props.apiVersion), VK_API_VERSION_PATCH(m_props.apiVersion), m_unifiedImageLayouts, initUs / 1000.0);
+    LOG(Log::DEBUG, "[VK14] Initialized on {} (Vulkan {}.{}.{}, unifiedLayouts={}, highPrioQueue={}, init={:.2f}ms)", m_props.deviceName,
+        VK_API_VERSION_MAJOR(m_props.apiVersion), VK_API_VERSION_MINOR(m_props.apiVersion), VK_API_VERSION_PATCH(m_props.apiVersion), m_unifiedImageLayouts, m_highPriorityQueue,
+        initUs / 1000.0);
 }
 
 CVKDevice::~CVKDevice() {
@@ -74,6 +75,8 @@ CVKDevice::~CVKDevice() {
             vkDestroySemaphore(m_device, m_timelineSem, nullptr);
 
         for (auto& f : m_frames) {
+            if (f.exportSem != VK_NULL_HANDLE)
+                vkDestroySemaphore(m_device, f.exportSem, nullptr);
             if (f.cmdPool != VK_NULL_HANDLE)
                 vkDestroyCommandPool(m_device, f.cmdPool, nullptr);
         }
@@ -370,9 +373,14 @@ bool CVKDevice::initLogicalDevice() {
         .pNext = &vk11Features,
     };
 
-    const float             queuePriority = 1.0f;
+    const float                           queuePriority = 1.0f;
+    VkDeviceQueueGlobalPriorityCreateInfo prioCI{
+        .sType          = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO,
+        .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH,
+    };
     VkDeviceQueueCreateInfo qCI{
         .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .pNext            = &prioCI,
         .queueFamilyIndex = m_queueFamily,
         .queueCount       = 1,
         .pQueuePriorities = &queuePriority,
@@ -387,8 +395,17 @@ bool CVKDevice::initLogicalDevice() {
         .ppEnabledExtensionNames = exts.data(),
     };
 
-    if (const VkResult res = vkCreateDevice(m_physDevice, &devCI, nullptr, &m_device); res != VK_SUCCESS) {
-        LOG(Log::CRIT, "[VK14] vkCreateDevice failed: {}", static_cast<int>(res));
+    VkResult devRes = vkCreateDevice(m_physDevice, &devCI, nullptr, &m_device);
+    if (devRes == VK_SUCCESS) {
+        m_highPriorityQueue = true;
+    } else if (devRes == VK_ERROR_NOT_PERMITTED || devRes == VK_ERROR_INITIALIZATION_FAILED) {
+        LOG(Log::DEBUG, "[VK14] High-priority GPU queue not permitted (res={}), falling back to default priority", static_cast<int>(devRes));
+        qCI.pNext = nullptr;
+        devRes    = vkCreateDevice(m_physDevice, &devCI, nullptr, &m_device);
+    }
+
+    if (devRes != VK_SUCCESS) {
+        LOG(Log::CRIT, "[VK14] vkCreateDevice failed: {}", static_cast<int>(devRes));
         return false;
     }
 
@@ -577,6 +594,17 @@ bool CVKDevice::initFrameRing() {
             .commandBufferCount = 1,
         };
         if (vkAllocateCommandBuffers(m_device, &allocCI, &m_frames[i].cmd) != VK_SUCCESS)
+            return false;
+
+        VkExportSemaphoreCreateInfo expCI{
+            .sType       = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+            .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+        };
+        VkSemaphoreCreateInfo binSemCI{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            .pNext = &expCI,
+        };
+        if (vkCreateSemaphore(m_device, &binSemCI, nullptr, &m_frames[i].exportSem) != VK_SUCCESS)
             return false;
 
         m_frames[i].gpuHeapBase   = i * gpuSlice;
@@ -1020,17 +1048,9 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
         });
     }
 
-    // Create exportable SYNC_FD binary semaphore for explicit sync out-fence
-    VkExportSemaphoreCreateInfo expCI{
-        .sType       = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
-        .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-    };
-    VkSemaphoreCreateInfo binSemCI{
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        .pNext = &expCI,
-    };
-    VkSemaphore exportSem = VK_NULL_HANDLE;
-    const bool  hasExport = (vkCreateSemaphore(m_device, &binSemCI, nullptr, &exportSem) == VK_SUCCESS);
+    // Reuse this frame slot's pre-created exportable SYNC_FD binary semaphore (zero per-frame kernel allocs)
+    VkSemaphore exportSem = m_frames[m_frameCursor].exportSem;
+    const bool  hasExport = exportSem != VK_NULL_HANDLE;
 
     std::array<VkSemaphoreSubmitInfo, 2> signalInfos{};
     uint32_t                             signalCount = 0;
@@ -1073,8 +1093,6 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
         };
         if (m_procs.vkGetSemaphoreFdKHR(m_device, &getFdInfo, &outSyncFD) != VK_SUCCESS)
             outSyncFD = -1;
-
-        deferDelete([this, exportSem]() { vkDestroySemaphore(m_device, exportSem, nullptr); });
     }
 
     for (VkSemaphore s : waitSems)

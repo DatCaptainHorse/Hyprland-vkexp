@@ -48,6 +48,7 @@ namespace Render::VK {
     struct SVKFrameContext {
         VkCommandPool   cmdPool           = VK_NULL_HANDLE;
         VkCommandBuffer cmd               = VK_NULL_HANDLE;
+        VkSemaphore     exportSem         = VK_NULL_HANDLE;
         uint64_t        timelineValue     = 0;
         uint64_t        statsFrameIndex   = 0;
         bool            hasTimestampQuery = false;
@@ -170,6 +171,7 @@ namespace Render::VK {
         bool                                m_ok                  = false;
         bool                                m_unifiedImageLayouts = false;
         bool                                m_fp16Supported       = false;
+        bool                                m_highPriorityQueue   = false;
 
         VkInstance                          m_instance   = VK_NULL_HANDLE;
         VkPhysicalDevice                    m_physDevice = VK_NULL_HANDLE;
