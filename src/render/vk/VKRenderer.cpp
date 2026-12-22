@@ -314,6 +314,13 @@ void CHyprVKRenderer::flushBatches() {
     if (itemsAlloc.cpu && maxX > minX && maxY > minY) {
         std::memcpy(itemsAlloc.cpu, m_uberBatch.data(), m_uberBatch.size() * sizeof(Shaders::SVKUberItem));
 
+        // Flush any SHM uploads queued mid-frame (e.g. HW cursor / notifications) before sampling them
+        if (m_dev->hasPendingUploads()) {
+            closeRenderingIfOpen();
+            ensureCommandBufferOpen(0);
+            m_dev->flushPendingUploads(m_cmd);
+        }
+
         // Optional front-to-back 8x8 tile compute compositor (zero-overdraw early-out, zero vkCmdBeginRendering!)
         const bool canRunCompute = m_useComputePath && m_uberCanCompute && m_uberBlend && !m_renderingOpen && dstTex->storageDescriptorIndex() != 0;
         if (canRunCompute) {
