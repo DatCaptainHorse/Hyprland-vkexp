@@ -358,7 +358,15 @@ UberVSOut uberVert(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     uint        idx  = uberRoot.baseIndex + instanceId;
     SVKUberItem item = uberRoot.items[idx];
     float2      q    = QUAD_POS[vertexId];
-    float2      ndc  = projectPos(item.projRow0, item.projRow1, item.projRow2, q);
+
+    // Clip axis-aligned quads in the vertex shader so the rasterizer never shades outside clipRect!
+    if ((item.flags & VK_TEX_FLAG_AXIS_ALIGNED) != 0u && item.fullSize.x > 0.0 && item.fullSize.y > 0.0) {
+        float2 minQ = clamp((item.clipRect.xy - item.topLeft) / item.fullSize, float2(0.0, 0.0), float2(1.0, 1.0));
+        float2 maxQ = clamp((item.clipRect.zw - item.topLeft) / item.fullSize, float2(0.0, 0.0), float2(1.0, 1.0));
+        q           = lerp(minQ, maxQ, q);
+    }
+
+    float2 ndc = projectPos(item.projRow0, item.projRow1, item.projRow2, q);
 
     UberVSOut o;
     o.pos     = float4(ndc, 0.0, 1.0);
@@ -371,9 +379,11 @@ UberVSOut uberVert(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 float4 uberFrag(UberVSOut i) : SV_Target {
     SVKUberItem item = uberRoot.items[i.itemIdx];
 
-    // Per-element hardware-free damage/clip rect
-    if (i.pos.x < item.clipRect.x || i.pos.y < item.clipRect.y || i.pos.x >= item.clipRect.z || i.pos.y >= item.clipRect.w)
-        discard;
+    // Only run fragment clip check for rotated/transformed quads; axis-aligned quads are already vertex-clipped!
+    if ((item.flags & VK_TEX_FLAG_AXIS_ALIGNED) == 0u) {
+        if (i.pos.x < item.clipRect.x || i.pos.y < item.clipRect.y || i.pos.x >= item.clipRect.z || i.pos.y >= item.clipRect.w)
+            discard;
+    }
 
     if (item.kind == VK_UBER_KIND_RECT) {
         float a = roundedRectAlpha(i.pos.xy, item.topLeft, item.fullSize, item.radii, item.roundingPower);
