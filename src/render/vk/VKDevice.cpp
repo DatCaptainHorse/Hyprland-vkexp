@@ -61,6 +61,8 @@ CVKDevice::~CVKDevice() {
         vkDeviceWaitIdle(m_device);
         flushDeferredDeletes(true);
 
+        if (m_computePipeline != VK_NULL_HANDLE)
+            vkDestroyPipeline(m_device, m_computePipeline, nullptr);
         for (auto& [key, pipe] : m_pipelines) {
             if (pipe != VK_NULL_HANDLE)
                 vkDestroyPipeline(m_device, pipe, nullptr);
@@ -709,7 +711,7 @@ std::vector<uint64_t> CVKDevice::getDRMFormatModifiers(DRMFormat format) const {
     return {};
 }
 
-uint32_t CVKDevice::allocImageDescriptor(const VkImageViewCreateInfo& viewCI, VkImageLayout layout) {
+uint32_t CVKDevice::allocImageDescriptor(const VkImageViewCreateInfo& viewCI, VkImageLayout layout, VkDescriptorType type) {
     uint32_t slot = 0;
     if (!m_freeImageSlots.empty()) {
         slot = m_freeImageSlots.back();
@@ -728,7 +730,7 @@ uint32_t CVKDevice::allocImageDescriptor(const VkImageViewCreateInfo& viewCI, Vk
     };
     VkResourceDescriptorInfoEXT resInfo{
         .sType = VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT,
-        .type  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .type  = type,
         .data  = {.pImage = &imgDesc},
     };
 
@@ -1215,6 +1217,76 @@ void CVKDevice::flushDeferredDeletes(bool forceAll) {
         if (fn)
             fn();
     }
+}
+
+bool CVKDevice::supportsStorageForModifier(VkFormat fmt, uint64_t modifier) const {
+    if (modifier == DRM_FORMAT_MOD_INVALID) {
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(m_physDevice, fmt, &fp);
+        return (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    }
+
+    VkDrmFormatModifierPropertiesListEXT modList{.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+    VkFormatProperties2                  fp2{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &modList};
+    vkGetPhysicalDeviceFormatProperties2(m_physDevice, fmt, &fp2);
+    if (modList.drmFormatModifierCount == 0)
+        return false;
+
+    std::vector<VkDrmFormatModifierPropertiesEXT> props(modList.drmFormatModifierCount);
+    modList.pDrmFormatModifierProperties = props.data();
+    vkGetPhysicalDeviceFormatProperties2(m_physDevice, fmt, &fp2);
+    for (const auto& mp : props) {
+        if (mp.drmFormatModifier == modifier)
+            return (mp.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    }
+    return false;
+}
+
+VkPipeline CVKDevice::computePipeline() {
+    if (m_computePipeline != VK_NULL_HANDLE)
+        return m_computePipeline;
+
+    VkDescriptorSetAndBindingMappingEXT rootMapping{
+        .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT,
+        .descriptorSet = 0,
+        .firstBinding  = 0,
+        .bindingCount  = 1,
+        .resourceMask  = VK_SPIRV_RESOURCE_TYPE_UNIFORM_BUFFER_BIT_EXT,
+        .source        = VK_DESCRIPTOR_MAPPING_SOURCE_PUSH_ADDRESS_EXT,
+        .sourceData    = {.pushAddressOffset = 0},
+    };
+    VkShaderDescriptorSetAndBindingMappingInfoEXT mappingInfo{
+        .sType        = VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT,
+        .mappingCount = 1,
+        .pMappings    = &rootMapping,
+    };
+    VkShaderModuleCreateInfo csModCI{
+        .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .pNext    = &mappingInfo,
+        .codeSize = Shaders::COMPOSE_COMP_SPV.size() * sizeof(uint32_t),
+        .pCode    = Shaders::COMPOSE_COMP_SPV.data(),
+    };
+    VkPipelineCreateFlags2CreateInfo flags2CI{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
+        .flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT,
+    };
+    VkComputePipelineCreateInfo cpCI{
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .pNext = &flags2CI,
+        .stage = {
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext  = &csModCI,
+            .stage  = VK_SHADER_STAGE_COMPUTE_BIT,
+            .module = VK_NULL_HANDLE,
+            .pName  = "composeCompute",
+        },
+        .layout = VK_NULL_HANDLE,
+    };
+
+    if (const VkResult res = vkCreateComputePipelines(m_device, m_pipelineCache, 1, &cpCI, nullptr, &m_computePipeline); res != VK_SUCCESS)
+        LOG(Log::ERR, "[VK14] vkCreateComputePipelines failed: {}", static_cast<int>(res));
+
+    return m_computePipeline;
 }
 
 VkPipeline CVKDevice::getPipeline(eVKPipelineKind kind, VkFormat colorFormat, bool blendEnabled) {

@@ -44,8 +44,11 @@ CHyprVKRenderer::CHyprVKRenderer() : IHyprRenderer(), m_dev(makeUnique<CVKDevice
     m_intel    = m_dev->isIntel();
     m_software = m_dev->isSoftware();
 
-    renderStats().setBackend("VK14");
-    LOG(Log::DEBUG, "[VK14] CHyprVKRenderer ready on {}", m_dev->deviceName());
+    const char* compEnv = std::getenv("HYPRLAND_VK_COMPUTE");
+    m_useComputePath    = compEnv && std::string_view(compEnv) == "1";
+
+    renderStats().setBackend(m_useComputePath ? "VK14-COMPUTE" : "VK14");
+    LOG(Log::DEBUG, "[VK14] CHyprVKRenderer ready on {} (computeCompositor={})", m_dev->deviceName(), m_useComputePath);
 }
 
 CHyprVKRenderer::~CHyprVKRenderer() {
@@ -154,7 +157,6 @@ void CHyprVKRenderer::ensureRenderingOpen(CVKFramebuffer* fb) {
     if (m_renderingOpen && m_activeTarget == fb)
         return;
 
-    flushBatches();
     closeRenderingIfOpen();
 
     auto tex = fb->vkTexture();
@@ -281,37 +283,109 @@ void CHyprVKRenderer::setScissor(const VkRect2D& sc) {
 }
 
 void CHyprVKRenderer::flushBatches() {
-    if (m_uberBatch.empty() || !m_activeTarget || !m_activeTarget->vkTexture()) {
+    auto* target = m_batchTarget ? m_batchTarget : m_activeTarget;
+    if (m_uberBatch.empty() || !target || !target->vkTexture()) {
         m_uberBatch.clear();
+        m_uberCanCompute = true;
+        m_batchTarget    = nullptr;
         return;
     }
 
-    const VkFormat fmt        = m_activeTarget->vkTexture()->vkFormat();
+    auto           dstTex     = target->vkTexture();
+    const VkFormat fmt        = dstTex->vkFormat();
     const auto     itemsAlloc = m_dev->allocFrame<Shaders::SVKUberItem>(m_uberBatch.size());
-    const auto     rootAlloc  = m_dev->allocFrame<Shaders::SVKUberRoot>(1);
-    if (itemsAlloc.cpu && rootAlloc.cpu) {
+
+    // Compute tight union scissor across all items in the batch
+    int32_t minX = static_cast<int32_t>(target->m_size.x);
+    int32_t minY = static_cast<int32_t>(target->m_size.y);
+    int32_t maxX = 0;
+    int32_t maxY = 0;
+    for (const auto& it : m_uberBatch) {
+        minX = std::min(minX, static_cast<int32_t>(it.clipRect.x));
+        minY = std::min(minY, static_cast<int32_t>(it.clipRect.y));
+        maxX = std::max(maxX, static_cast<int32_t>(it.clipRect.z));
+        maxY = std::max(maxY, static_cast<int32_t>(it.clipRect.w));
+    }
+    minX = std::clamp(minX, 0, static_cast<int32_t>(target->m_size.x));
+    minY = std::clamp(minY, 0, static_cast<int32_t>(target->m_size.y));
+    maxX = std::clamp(maxX, minX, static_cast<int32_t>(target->m_size.x));
+    maxY = std::clamp(maxY, minY, static_cast<int32_t>(target->m_size.y));
+
+    if (itemsAlloc.cpu && maxX > minX && maxY > minY) {
         std::memcpy(itemsAlloc.cpu, m_uberBatch.data(), m_uberBatch.size() * sizeof(Shaders::SVKUberItem));
-        rootAlloc.cpu->items     = itemsAlloc.gpu;
-        rootAlloc.cpu->baseIndex = 0;
-        rootAlloc.cpu->itemCount = static_cast<uint32_t>(m_uberBatch.size());
 
-        // Compute tight union scissor across all items in the single-draw batch
-        int32_t minX = static_cast<int32_t>(m_activeTarget->m_size.x);
-        int32_t minY = static_cast<int32_t>(m_activeTarget->m_size.y);
-        int32_t maxX = 0;
-        int32_t maxY = 0;
-        for (const auto& it : m_uberBatch) {
-            minX = std::min(minX, static_cast<int32_t>(it.clipRect.x));
-            minY = std::min(minY, static_cast<int32_t>(it.clipRect.y));
-            maxX = std::max(maxX, static_cast<int32_t>(it.clipRect.z));
-            maxY = std::max(maxY, static_cast<int32_t>(it.clipRect.w));
+        // Optional front-to-back 8x8 tile compute compositor (zero-overdraw early-out, zero vkCmdBeginRendering!)
+        const bool canRunCompute = m_useComputePath && m_uberCanCompute && m_uberBlend && !m_renderingOpen && dstTex->storageDescriptorIndex() != 0;
+        if (canRunCompute) {
+            ensureCommandBufferOpen(0);
+            VkPipeline compPipe = m_dev->computePipeline();
+            const auto rootAlloc = m_dev->allocFrame<Shaders::SVKComputeRoot>(1);
+            if (compPipe != VK_NULL_HANDLE && rootAlloc.cpu) {
+                VkImageMemoryBarrier2 preBarrier{
+                    .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                    .srcStageMask     = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                    .srcAccessMask    = VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT,
+                    .dstStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    .dstAccessMask    = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    .oldLayout        = dstTex->layoutInitialized() ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                    .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+                    .image            = dstTex->vkImage(),
+                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                };
+                dstTex->markLayoutInitialized();
+                VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &preBarrier};
+                vkCmdPipelineBarrier2(m_cmd, &dep);
+
+                if (!m_heapsBound) {
+                    m_dev->bindDescriptorHeaps(m_cmd);
+                    m_heapsBound = true;
+                }
+
+                const uint32_t extW = static_cast<uint32_t>(maxX - minX);
+                const uint32_t extH = static_cast<uint32_t>(maxY - minY);
+                rootAlloc.cpu->items           = itemsAlloc.gpu;
+                rootAlloc.cpu->itemCount       = static_cast<uint32_t>(m_uberBatch.size());
+                rootAlloc.cpu->dstStorageIndex = dstTex->storageDescriptorIndex();
+                rootAlloc.cpu->originX         = static_cast<uint32_t>(minX);
+                rootAlloc.cpu->originY         = static_cast<uint32_t>(minY);
+                rootAlloc.cpu->extentW         = extW;
+                rootAlloc.cpu->extentH         = extH;
+
+                vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compPipe);
+                renderStats().countShaderBind();
+                m_dev->pushRootAddress(m_cmd, rootAlloc.gpu);
+                vkCmdDispatch(m_cmd, (extW + 7u) / 8u, (extH + 7u) / 8u, 1u);
+                renderStats().countDrawCall();
+
+                VkImageMemoryBarrier2 postBarrier{
+                    .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                    .srcStageMask     = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    .srcAccessMask    = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    .dstStageMask     = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                    .dstAccessMask    = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                    .oldLayout        = VK_IMAGE_LAYOUT_GENERAL,
+                    .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+                    .image            = dstTex->vkImage(),
+                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                };
+                VkDependencyInfo postDep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &postBarrier};
+                vkCmdPipelineBarrier2(m_cmd, &postDep);
+
+                m_uberBatch.clear();
+                m_uberCanCompute = true;
+                m_batchTarget    = nullptr;
+                return;
+            }
         }
-        minX = std::clamp(minX, 0, static_cast<int32_t>(m_activeTarget->m_size.x));
-        minY = std::clamp(minY, 0, static_cast<int32_t>(m_activeTarget->m_size.y));
-        maxX = std::clamp(maxX, minX, static_cast<int32_t>(m_activeTarget->m_size.x));
-        maxY = std::clamp(maxY, minY, static_cast<int32_t>(m_activeTarget->m_size.y));
 
-        if (maxX > minX && maxY > minY) {
+        // Default single-draw graphics uber pipeline
+        ensureRenderingOpen(target);
+        const auto rootAlloc = m_dev->allocFrame<Shaders::SVKUberRoot>(1);
+        if (rootAlloc.cpu) {
+            rootAlloc.cpu->items     = itemsAlloc.gpu;
+            rootAlloc.cpu->baseIndex = 0;
+            rootAlloc.cpu->itemCount = static_cast<uint32_t>(m_uberBatch.size());
+
             setPipelineIfNeeded(PIPELINE_UBER, fmt, m_uberBlend);
             setScissor({{minX, minY}, {static_cast<uint32_t>(maxX - minX), static_cast<uint32_t>(maxY - minY)}});
             m_dev->pushRootAddress(m_cmd, rootAlloc.gpu);
@@ -321,6 +395,8 @@ void CHyprVKRenderer::flushBatches() {
     }
 
     m_uberBatch.clear();
+    m_uberCanCompute = true;
+    m_batchTarget    = nullptr;
 }
 
 VkRect2D CHyprVKRenderer::computeScissor(CRenderContext& ctx, const pixman_box32* rect, CVKFramebuffer* fb) const {
@@ -350,8 +426,8 @@ void CHyprVKRenderer::vkDrawClear(CRenderContext& ctx, const CClearPassElement::
     if (!fb || !fb->vkTexture() || !fb->vkTexture()->ok())
         return;
 
-    ensureRenderingOpen(fb);
     flushBatches();
+    ensureRenderingOpen(fb);
 
     VkClearAttachment clearAtt{
         .aspectMask      = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -387,10 +463,14 @@ void CHyprVKRenderer::vkDrawRect(CRenderContext& ctx, const CRectPassElement::SR
     if (box.w <= 0 || box.h <= 0)
         return;
 
-    ensureRenderingOpen(fb);
+    if (m_batchTarget && m_batchTarget != fb)
+        flushBatches();
     if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
         flushBatches();
-    m_uberBlend = m_blendEnabled;
+    m_batchTarget = fb;
+    m_uberBlend   = m_blendEnabled;
+    if (box.rot != 0.f || (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_transform != WL_OUTPUT_TRANSFORM_NORMAL))
+        m_uberCanCompute = false;
 
     const auto proj = projectBoxToTarget(ctx, box).getMatrix();
     const auto col  = getConvertedColor(ctx, data.color);
@@ -440,10 +520,14 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
     if (box.w <= 0 || box.h <= 0)
         return;
 
-    ensureRenderingOpen(fb);
+    if (m_batchTarget && m_batchTarget != fb)
+        flushBatches();
     if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
         flushBatches();
-    m_uberBlend = m_blendEnabled;
+    m_batchTarget = fb;
+    m_uberBlend   = m_blendEnabled;
+    if (box.rot != 0.f || (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_transform != WL_OUTPUT_TRANSFORM_NORMAL))
+        m_uberCanCompute = false;
 
     const auto proj     = projectBoxToTarget(ctx, box, vkTex->m_transform).getMatrix();
     const bool isOpaque = vkTex->m_opaque || vkTex->m_type == TEXTURE_RGBX;
@@ -558,10 +642,14 @@ void CHyprVKRenderer::vkDrawBorder(CRenderContext& ctx, const CBorderPassElement
     if (box.w <= 0 || box.h <= 0 || data.borderSize <= 0)
         return;
 
-    ensureRenderingOpen(fb);
+    if (m_batchTarget && m_batchTarget != fb)
+        flushBatches();
     if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
         flushBatches();
-    m_uberBlend = m_blendEnabled;
+    m_batchTarget = fb;
+    m_uberBlend   = m_blendEnabled;
+    if (box.rot != 0.f || (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_transform != WL_OUTPUT_TRANSFORM_NORMAL))
+        m_uberCanCompute = false;
 
     const auto gradAlloc = m_dev->allocFrame<Shaders::SVKBorderGradData>(1);
     if (!gradAlloc.cpu)
