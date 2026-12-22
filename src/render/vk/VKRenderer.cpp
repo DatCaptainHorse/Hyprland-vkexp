@@ -98,6 +98,7 @@ void CHyprVKRenderer::ensureCommandBufferOpen(uint64_t statsFrameIdx) {
     m_hasLastScissor = false;
 
     m_dev->writeTimestamp(m_cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, false);
+    m_dev->flushPendingUploads(m_cmd);
 }
 
 bool CHyprVKRenderer::beginRenderInternal(CRenderContext& ctx, PHLMONITOR pMonitor, CRegion& damage, bool simple) {

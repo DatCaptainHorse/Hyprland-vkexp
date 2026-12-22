@@ -96,6 +96,7 @@ CVKDevice::~CVKDevice() {
         };
 
         destroyBuf(m_readbackBuf, m_readbackMem);
+        destroyBuf(m_asyncStagingBuf, m_asyncStagingMem);
         destroyBuf(m_stagingBuf, m_stagingMem);
         destroyBuf(m_gpuHeapBuf, m_gpuHeapMem);
         destroyBuf(m_samplerHeapBuf, m_samplerHeapMem);
@@ -553,9 +554,13 @@ bool CVKDevice::initHeaps() {
         return false;
     }
 
-    // 4. Initial 16 MB upload staging buffer (grows on demand for immediate SHM uploads)
+    // 4. Initial 16 MB immediate upload staging buffer + 32 MB zero-stall async SHM upload ring
     if (!ensureUploadBuffer(16 * 1024 * 1024)) {
         LOG(Log::CRIT, "[VK14] Failed to create upload staging buffer");
+        return false;
+    }
+    if (!createMappedBuffer(m_asyncStagingSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, hostCoherent, 0, m_asyncStagingBuf, m_asyncStagingMem, m_asyncStagingCpu, nullptr)) {
+        LOG(Log::CRIT, "[VK14] Failed to create async SHM upload ring");
         return false;
     }
 
@@ -843,6 +848,86 @@ void* CVKDevice::uploadMapped() const {
     return m_stagingCpu;
 }
 
+SVKStagingAlloc CVKDevice::allocAsyncUpload(size_t bytes, size_t alignment) {
+    if (!m_asyncStagingCpu || bytes == 0 || bytes > m_asyncStagingSize / 2)
+        return {};
+
+    size_t off = alignUp(m_asyncStagingHead, std::max<size_t>(alignment, 16));
+    if (off + bytes > m_asyncStagingSize)
+        off = 0;
+
+    m_asyncStagingHead = off + bytes;
+    return {m_asyncStagingCpu + off, m_asyncStagingBuf, off};
+}
+
+void CVKDevice::queueImageUpload(VkImage image, bool needsInitTransition, std::vector<VkBufferImageCopy> regions) {
+    if (image == VK_NULL_HANDLE || regions.empty())
+        return;
+    m_pendingUploads.push_back({image, needsInitTransition, std::move(regions)});
+}
+
+bool CVKDevice::hasPendingUploads() const {
+    return !m_pendingUploads.empty();
+}
+
+void CVKDevice::flushPendingUploads(VkCommandBuffer cmd) {
+    if (m_pendingUploads.empty())
+        return;
+
+    std::vector<VkImageMemoryBarrier2> initBarriers;
+    std::vector<VkImageMemoryBarrier2> postBarriers;
+    postBarriers.reserve(m_pendingUploads.size());
+
+    for (const auto& u : m_pendingUploads) {
+        if (u.needsInitTransition) {
+            initBarriers.push_back({
+                .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                .srcStageMask     = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT,
+                .srcAccessMask    = 0,
+                .dstStageMask     = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                .dstAccessMask    = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                .oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+                .image            = u.image,
+                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            });
+        }
+    }
+
+    if (!initBarriers.empty()) {
+        VkDependencyInfo dep{
+            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .imageMemoryBarrierCount = static_cast<uint32_t>(initBarriers.size()),
+            .pImageMemoryBarriers    = initBarriers.data(),
+        };
+        vkCmdPipelineBarrier2(cmd, &dep);
+    }
+
+    for (const auto& u : m_pendingUploads) {
+        vkCmdCopyBufferToImage(cmd, m_asyncStagingBuf, u.image, VK_IMAGE_LAYOUT_GENERAL, static_cast<uint32_t>(u.regions.size()), u.regions.data());
+        postBarriers.push_back({
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask     = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccessMask    = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStageMask     = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstAccessMask    = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            .oldLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout        = VK_IMAGE_LAYOUT_GENERAL,
+            .image            = u.image,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+        });
+    }
+
+    VkDependencyInfo postDep{
+        .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .imageMemoryBarrierCount = static_cast<uint32_t>(postBarriers.size()),
+        .pImageMemoryBarriers    = postBarriers.data(),
+    };
+    vkCmdPipelineBarrier2(cmd, &postDep);
+
+    m_pendingUploads.clear();
+}
+
 VkCommandBuffer CVKDevice::beginImmediateCmd() {
     VkCommandBufferAllocateInfo allocCI{
         .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -1118,7 +1203,8 @@ uint64_t CVKDevice::currentTimeline() const {
 }
 
 void CVKDevice::deferDelete(std::function<void()> fn) {
-    m_deferredDeletes.push_back({m_timelineValue, std::move(fn)});
+    const uint64_t targetTimeline = m_timelineValue + (m_pendingUploads.empty() ? 0ULL : 1ULL);
+    m_deferredDeletes.push_back({targetTimeline, std::move(fn)});
 }
 
 void CVKDevice::flushDeferredDeletes(bool forceAll) {
