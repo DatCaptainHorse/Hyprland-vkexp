@@ -97,17 +97,9 @@ namespace Render::VK {
         VkRect2D                       m_lastScissor    = {};
         bool                           m_hasLastScissor = false;
 
-        // Pending GPU-pointer draw batches (coalesce consecutive rects/textures into 1 instanced draw!)
-        enum class eBatchKind : uint8_t {
-            NONE = 0,
-            RECT,
-            TEX,
-        };
-        eBatchKind                         m_batchKind    = eBatchKind::NONE;
-        bool                               m_batchBlend   = true;
-        VkRect2D                           m_batchScissor = {};
-        std::vector<Shaders::SVKRectItem>  m_rectBatch;
-        std::vector<Shaders::SVKTexItem>   m_texBatch;
+        // Unified single-draw GPU-pointer batch (coalesces Rect + Tex/CM + Border across all damage rects into 1 vkCmdDraw!)
+        bool                               m_uberBlend = true;
+        std::vector<Shaders::SVKUberItem>  m_uberBatch;
 
         std::vector<SSurfaceBufferUse>     m_pendingBufferUses;
     };

@@ -106,9 +106,67 @@ struct SVKBorderRoot {
     vk_u32                pad;
 };
 
+static const vk_u32 VK_UBER_KIND_RECT   = 0u;
+static const vk_u32 VK_UBER_KIND_TEX    = 1u;
+static const vk_u32 VK_UBER_KIND_BORDER = 2u;
+
+struct SVKBorderGradData {
+    float4 outerRadii;
+    float  borderSize;
+    float  lerp;
+    float  angle1;
+    float  angle2;
+    vk_u32 grad1Count;
+    vk_u32 grad2Count;
+    vk_u32 pad0;
+    vk_u32 pad1;
+    float4 grad1[8];
+    float4 grad2[8];
+};
+
+struct SVKUberItem {
+    float4                   projRow0;
+    float4                   projRow1;
+    float4                   projRow2;
+    float4                   clipRect; // x1, y1, x2, y2 in output pixels
+    float4                   uvRect;   // u0, v0, u1, v1
+    float4                   color;    // solid color (RECT)
+    float2                   topLeft;
+    float2                   fullSize;
+    float4                   radii;    // tl, tr, br, bl
+    float                    roundingPower;
+    float                    alpha;
+    vk_u32                   kind;
+    vk_u32                   flags;
+    vk_u32                   texIndex;
+    vk_u32                   samplerIndex;
+    float                    discardOpacity;
+    vk_u32                   lut3DIndex;
+    float                    lut3DSize;
+    vk_u32                   srcTF;
+    vk_u32                   dstTF;
+    float                    bt1886Black;
+    float2                   srcTFRange;
+    float2                   dstTFRange;
+    float                    sdrSaturation;
+    float                    sdrBrightness;
+    VK_PTR(SVKBorderGradData) borderGrad;
+    float4                   colorMat0;
+    float4                   colorMat1;
+    float4                   colorMat2;
+    float4                   dstPrimariesY;
+};
+
+struct SVKUberRoot {
+    VK_PTR(SVKUberItem) items;
+    vk_u32              baseIndex;
+    vk_u32              itemCount;
+};
+
 #ifndef __SLANG__
 static_assert(sizeof(SVKRectRoot) == 16);
 static_assert(sizeof(SVKTexRoot) == 16);
 static_assert(sizeof(SVKBorderRoot) == 16);
+static_assert(sizeof(SVKUberRoot) == 16);
 } // namespace Render::VK::Shaders
 #endif
