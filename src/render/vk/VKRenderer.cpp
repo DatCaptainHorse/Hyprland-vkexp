@@ -281,50 +281,46 @@ void CHyprVKRenderer::setScissor(const VkRect2D& sc) {
 }
 
 void CHyprVKRenderer::flushBatches() {
-    if (m_batchKind == eBatchKind::NONE || !m_activeTarget || !m_activeTarget->vkTexture()) {
-        m_rectBatch.clear();
-        m_texBatch.clear();
-        m_batchKind = eBatchKind::NONE;
+    if (m_uberBatch.empty() || !m_activeTarget || !m_activeTarget->vkTexture()) {
+        m_uberBatch.clear();
         return;
     }
 
-    const VkFormat fmt = m_activeTarget->vkTexture()->vkFormat();
+    const VkFormat fmt        = m_activeTarget->vkTexture()->vkFormat();
+    const auto     itemsAlloc = m_dev->allocFrame<Shaders::SVKUberItem>(m_uberBatch.size());
+    const auto     rootAlloc  = m_dev->allocFrame<Shaders::SVKUberRoot>(1);
+    if (itemsAlloc.cpu && rootAlloc.cpu) {
+        std::memcpy(itemsAlloc.cpu, m_uberBatch.data(), m_uberBatch.size() * sizeof(Shaders::SVKUberItem));
+        rootAlloc.cpu->items     = itemsAlloc.gpu;
+        rootAlloc.cpu->baseIndex = 0;
+        rootAlloc.cpu->itemCount = static_cast<uint32_t>(m_uberBatch.size());
 
-    if (m_batchKind == eBatchKind::RECT && !m_rectBatch.empty()) {
-        const auto itemsAlloc = m_dev->allocFrame<Shaders::SVKRectItem>(m_rectBatch.size());
-        const auto rootAlloc  = m_dev->allocFrame<Shaders::SVKRectRoot>(1);
-        if (itemsAlloc.cpu && rootAlloc.cpu) {
-            std::memcpy(itemsAlloc.cpu, m_rectBatch.data(), m_rectBatch.size() * sizeof(Shaders::SVKRectItem));
-            rootAlloc.cpu->items     = itemsAlloc.gpu;
-            rootAlloc.cpu->baseIndex = 0;
-            rootAlloc.cpu->pad       = 0;
+        // Compute tight union scissor across all items in the single-draw batch
+        int32_t minX = static_cast<int32_t>(m_activeTarget->m_size.x);
+        int32_t minY = static_cast<int32_t>(m_activeTarget->m_size.y);
+        int32_t maxX = 0;
+        int32_t maxY = 0;
+        for (const auto& it : m_uberBatch) {
+            minX = std::min(minX, static_cast<int32_t>(it.clipRect.x));
+            minY = std::min(minY, static_cast<int32_t>(it.clipRect.y));
+            maxX = std::max(maxX, static_cast<int32_t>(it.clipRect.z));
+            maxY = std::max(maxY, static_cast<int32_t>(it.clipRect.w));
+        }
+        minX = std::clamp(minX, 0, static_cast<int32_t>(m_activeTarget->m_size.x));
+        minY = std::clamp(minY, 0, static_cast<int32_t>(m_activeTarget->m_size.y));
+        maxX = std::clamp(maxX, minX, static_cast<int32_t>(m_activeTarget->m_size.x));
+        maxY = std::clamp(maxY, minY, static_cast<int32_t>(m_activeTarget->m_size.y));
 
-            setPipelineIfNeeded(PIPELINE_RECT, fmt, m_batchBlend);
-            setScissor(m_batchScissor);
+        if (maxX > minX && maxY > minY) {
+            setPipelineIfNeeded(PIPELINE_UBER, fmt, m_uberBlend);
+            setScissor({{minX, minY}, {static_cast<uint32_t>(maxX - minX), static_cast<uint32_t>(maxY - minY)}});
             m_dev->pushRootAddress(m_cmd, rootAlloc.gpu);
-            vkCmdDraw(m_cmd, 4, static_cast<uint32_t>(m_rectBatch.size()), 0, 0);
+            vkCmdDraw(m_cmd, 4, static_cast<uint32_t>(m_uberBatch.size()), 0, 0);
             renderStats().countDrawCall();
         }
-        m_rectBatch.clear();
-    } else if (m_batchKind == eBatchKind::TEX && !m_texBatch.empty()) {
-        const auto itemsAlloc = m_dev->allocFrame<Shaders::SVKTexItem>(m_texBatch.size());
-        const auto rootAlloc  = m_dev->allocFrame<Shaders::SVKTexRoot>(1);
-        if (itemsAlloc.cpu && rootAlloc.cpu) {
-            std::memcpy(itemsAlloc.cpu, m_texBatch.data(), m_texBatch.size() * sizeof(Shaders::SVKTexItem));
-            rootAlloc.cpu->items     = itemsAlloc.gpu;
-            rootAlloc.cpu->baseIndex = 0;
-            rootAlloc.cpu->pad       = 0;
-
-            setPipelineIfNeeded(PIPELINE_TEX, fmt, m_batchBlend);
-            setScissor(m_batchScissor);
-            m_dev->pushRootAddress(m_cmd, rootAlloc.gpu);
-            vkCmdDraw(m_cmd, 4, static_cast<uint32_t>(m_texBatch.size()), 0, 0);
-            renderStats().countDrawCall();
-        }
-        m_texBatch.clear();
     }
 
-    m_batchKind = eBatchKind::NONE;
+    m_uberBatch.clear();
 }
 
 VkRect2D CHyprVKRenderer::computeScissor(CRenderContext& ctx, const pixman_box32* rect, CVKFramebuffer* fb) const {
@@ -392,12 +388,15 @@ void CHyprVKRenderer::vkDrawRect(CRenderContext& ctx, const CRectPassElement::SR
         return;
 
     ensureRenderingOpen(fb);
+    if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
+        flushBatches();
+    m_uberBlend = m_blendEnabled;
 
     const auto proj = projectBoxToTarget(ctx, box).getMatrix();
-    const bool useBlend = m_blendEnabled && (data.color.a < 1.0f || hasRounding(data.round));
-    const auto col      = getConvertedColor(ctx, data.color);
+    const auto col  = getConvertedColor(ctx, data.color);
 
-    Shaders::SVKRectItem item{};
+    Shaders::SVKUberItem item{};
+    item.kind          = Shaders::VK_UBER_KIND_RECT;
     item.projRow0      = rowFromMat(proj, 0);
     item.projRow1      = rowFromMat(proj, 1);
     item.projRow2      = rowFromMat(proj, 2);
@@ -411,13 +410,13 @@ void CHyprVKRenderer::vkDrawRect(CRenderContext& ctx, const CRectPassElement::SR
     auto           emitForScissor = [&](const VkRect2D& sc) {
         if (sc.extent.width == 0 || sc.extent.height == 0)
             return;
-        if (m_batchKind != eBatchKind::RECT || m_batchBlend != useBlend || !rectEq(m_batchScissor, sc)) {
-            flushBatches();
-            m_batchKind    = eBatchKind::RECT;
-            m_batchBlend   = useBlend;
-            m_batchScissor = sc;
-        }
-        m_rectBatch.push_back(item);
+        item.clipRect = {
+            static_cast<float>(sc.offset.x),
+            static_cast<float>(sc.offset.y),
+            static_cast<float>(sc.offset.x + static_cast<int32_t>(sc.extent.width)),
+            static_cast<float>(sc.offset.y + static_cast<int32_t>(sc.extent.height)),
+        };
+        m_uberBatch.push_back(item);
     };
 
     if (!dmg.empty()) {
@@ -442,10 +441,12 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
         return;
 
     ensureRenderingOpen(fb);
+    if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
+        flushBatches();
+    m_uberBlend = m_blendEnabled;
 
-    const auto proj = projectBoxToTarget(ctx, box, vkTex->m_transform).getMatrix();
+    const auto proj     = projectBoxToTarget(ctx, box, vkTex->m_transform).getMatrix();
     const bool isOpaque = vkTex->m_opaque || vkTex->m_type == TEXTURE_RGBX;
-    const bool useBlend = m_blendEnabled && (!isOpaque || data.a < 1.0f || hasRounding(data.round) || data.discardActive);
 
     const bool nearest = ctx.m_data.useNearestNeighbor;
     const bool repeat  = data.wrapX || data.wrapY;
@@ -457,7 +458,8 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
     else if (repeat)
         sampIdx = SAMPLER_LINEAR_REPEAT;
 
-    Shaders::SVKTexItem item{};
+    Shaders::SVKUberItem item{};
+    item.kind     = Shaders::VK_UBER_KIND_TEX;
     item.projRow0 = rowFromMat(proj, 0);
     item.projRow1 = rowFromMat(proj, 1);
     item.projRow2 = rowFromMat(proj, 2);
@@ -530,13 +532,13 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
     auto           emitForScissor = [&](const VkRect2D& sc) {
         if (sc.extent.width == 0 || sc.extent.height == 0)
             return;
-        if (m_batchKind != eBatchKind::TEX || m_batchBlend != useBlend || !rectEq(m_batchScissor, sc)) {
-            flushBatches();
-            m_batchKind    = eBatchKind::TEX;
-            m_batchBlend   = useBlend;
-            m_batchScissor = sc;
-        }
-        m_texBatch.push_back(item);
+        item.clipRect = {
+            static_cast<float>(sc.offset.x),
+            static_cast<float>(sc.offset.y),
+            static_cast<float>(sc.offset.x + static_cast<int32_t>(sc.extent.width)),
+            static_cast<float>(sc.offset.y + static_cast<int32_t>(sc.extent.height)),
+        };
+        m_uberBatch.push_back(item);
     };
 
     if (!dmg.empty()) {
@@ -557,65 +559,64 @@ void CHyprVKRenderer::vkDrawBorder(CRenderContext& ctx, const CBorderPassElement
         return;
 
     ensureRenderingOpen(fb);
-    flushBatches();
+    if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
+        flushBatches();
+    m_uberBlend = m_blendEnabled;
 
-    const auto proj = projectBoxToTarget(ctx, box).getMatrix();
+    const auto gradAlloc = m_dev->allocFrame<Shaders::SVKBorderGradData>(1);
+    if (!gradAlloc.cpu)
+        return;
 
-    Shaders::SVKBorderItem item{};
+    Shaders::SVKBorderGradData bg{};
+    bg.outerRadii = {data.outerRound.topLeft, data.outerRound.topRight, data.outerRound.bottomRight, data.outerRound.bottomLeft};
+    bg.borderSize = static_cast<float>(data.borderSize);
+    bg.lerp       = data.hasGrad2 ? data.lerp : 0.f;
+    bg.angle1     = data.grad1.m_angle;
+    bg.angle2     = data.grad2.m_angle;
+    bg.grad1Count = static_cast<uint32_t>(std::min<size_t>(data.grad1.m_colors.size(), 8));
+    for (uint32_t i = 0; i < bg.grad1Count; ++i) {
+        const auto c = getConvertedColor(ctx, data.grad1.m_colors[i]);
+        bg.grad1[i]  = {static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b), static_cast<float>(c.a)};
+    }
+    if (data.hasGrad2) {
+        bg.grad2Count = static_cast<uint32_t>(std::min<size_t>(data.grad2.m_colors.size(), 8));
+        for (uint32_t i = 0; i < bg.grad2Count; ++i) {
+            const auto c = getConvertedColor(ctx, data.grad2.m_colors[i]);
+            bg.grad2[i]  = {static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b), static_cast<float>(c.a)};
+        }
+    }
+    *gradAlloc.cpu = bg;
+
+    const auto           proj = projectBoxToTarget(ctx, box).getMatrix();
+    Shaders::SVKUberItem item{};
+    item.kind          = Shaders::VK_UBER_KIND_BORDER;
     item.projRow0      = rowFromMat(proj, 0);
     item.projRow1      = rowFromMat(proj, 1);
     item.projRow2      = rowFromMat(proj, 2);
     item.topLeft       = {static_cast<float>(box.x), static_cast<float>(box.y)};
     item.fullSize      = {static_cast<float>(box.w), static_cast<float>(box.h)};
     item.radii         = {data.round.topLeft, data.round.topRight, data.round.bottomRight, data.round.bottomLeft};
-    item.outerRadii    = {data.outerRound.topLeft, data.outerRound.topRight, data.outerRound.bottomRight, data.outerRound.bottomLeft};
-    item.borderSize    = static_cast<float>(data.borderSize);
     item.roundingPower = data.roundingPower;
     item.alpha         = data.a;
-    item.lerp          = data.hasGrad2 ? data.lerp : 0.f;
-    item.angle1        = data.grad1.m_angle;
-    item.angle2        = data.grad2.m_angle;
-
-    item.grad1Count = static_cast<uint32_t>(std::min<size_t>(data.grad1.m_colors.size(), 8));
-    for (uint32_t i = 0; i < item.grad1Count; ++i) {
-        const auto& c = data.grad1.m_colors[i];
-        item.grad1[i] = {static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b), static_cast<float>(c.a)};
-    }
-    if (data.hasGrad2) {
-        item.grad2Count = static_cast<uint32_t>(std::min<size_t>(data.grad2.m_colors.size(), 8));
-        for (uint32_t i = 0; i < item.grad2Count; ++i) {
-            const auto& c = data.grad2.m_colors[i];
-            item.grad2[i] = {static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b), static_cast<float>(c.a)};
-        }
-    }
-
-    const auto itemAlloc = m_dev->allocFrame<Shaders::SVKBorderItem>(1);
-    const auto rootAlloc = m_dev->allocFrame<Shaders::SVKBorderRoot>(1);
-    if (!itemAlloc.cpu || !rootAlloc.cpu)
-        return;
-
-    *itemAlloc.cpu           = item;
-    rootAlloc.cpu->items     = itemAlloc.gpu;
-    rootAlloc.cpu->baseIndex = 0;
-    rootAlloc.cpu->pad       = 0;
-
-    setPipelineIfNeeded(PIPELINE_BORDER, fb->vkTexture()->vkFormat(), true);
-    m_dev->pushRootAddress(m_cmd, rootAlloc.gpu);
+    item.borderGrad    = gradAlloc.gpu;
 
     const CRegion& dmg = damage.empty() ? ctx.m_data.damage : damage;
+    auto           emitForScissor = [&](const VkRect2D& sc) {
+        if (sc.extent.width == 0 || sc.extent.height == 0)
+            return;
+        item.clipRect = {
+            static_cast<float>(sc.offset.x),
+            static_cast<float>(sc.offset.y),
+            static_cast<float>(sc.offset.x + static_cast<int32_t>(sc.extent.width)),
+            static_cast<float>(sc.offset.y + static_cast<int32_t>(sc.extent.height)),
+        };
+        m_uberBatch.push_back(item);
+    };
+
     if (!dmg.empty()) {
-        dmg.forEachRect([&](const auto& r) {
-            const auto sc = computeScissor(ctx, &r, fb);
-            if (sc.extent.width > 0 && sc.extent.height > 0) {
-                setScissor(sc);
-                vkCmdDraw(m_cmd, 4, 1, 0, 0);
-                renderStats().countDrawCall();
-            }
-        });
+        dmg.forEachRect([&](const auto& r) { emitForScissor(computeScissor(ctx, &r, fb)); });
     } else {
-        setScissor(computeScissor(ctx, nullptr, fb));
-        vkCmdDraw(m_cmd, 4, 1, 0, 0);
-        renderStats().countDrawCall();
+        emitForScissor(computeScissor(ctx, nullptr, fb));
     }
 }
 

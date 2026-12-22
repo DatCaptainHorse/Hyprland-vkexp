@@ -27,6 +27,7 @@ namespace Render::VK {
         PIPELINE_RECT   = 0,
         PIPELINE_TEX    = 1,
         PIPELINE_BORDER = 2,
+        PIPELINE_UBER   = 3,
     };
 
     struct SVKBumpAlloc {

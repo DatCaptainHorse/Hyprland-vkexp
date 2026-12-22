@@ -58,6 +58,8 @@ compile_stage texVert    vertex   TEX_VERT_SPV    SHADER_TEX
 compile_stage texFrag    fragment TEX_FRAG_SPV    SHADER_TEX
 compile_stage borderVert vertex   BORDER_VERT_SPV SHADER_BORDER
 compile_stage borderFrag fragment BORDER_FRAG_SPV SHADER_BORDER
+compile_stage uberVert   vertex   UBER_VERT_SPV   SHADER_UBER
+compile_stage uberFrag   fragment UBER_FRAG_SPV   SHADER_UBER
 
 echo "} // namespace Render::VK::Shaders" >> "${OUT_HDR}.tmp"
 

@@ -43,7 +43,7 @@ CVKDevice::CVKDevice() {
     vkCreatePipelineCache(m_device, &cacheCI, nullptr, &m_pipelineCache);
 
     // Pre-warm the common B8G8R8A8_UNORM pipelines so frame 1 has zero compile hitch!
-    for (int k = 0; k <= PIPELINE_BORDER; ++k) {
+    for (int k = 0; k <= PIPELINE_UBER; ++k) {
         getPipeline(static_cast<eVKPipelineKind>(k), VK_FORMAT_B8G8R8A8_UNORM, false);
         getPipeline(static_cast<eVKPipelineKind>(k), VK_FORMAT_B8G8R8A8_UNORM, true);
     }
@@ -1259,6 +1259,14 @@ VkPipeline CVKDevice::createPipeline(eVKPipelineKind kind, VkFormat colorFormat,
             fsCode  = Shaders::BORDER_FRAG_SPV.data();
             fsSize  = Shaders::BORDER_FRAG_SPV.size() * sizeof(uint32_t);
             fsEntry = "borderFrag";
+            break;
+        case PIPELINE_UBER:
+            vsCode  = Shaders::UBER_VERT_SPV.data();
+            vsSize  = Shaders::UBER_VERT_SPV.size() * sizeof(uint32_t);
+            vsEntry = "uberVert";
+            fsCode  = Shaders::UBER_FRAG_SPV.data();
+            fsSize  = Shaders::UBER_FRAG_SPV.size() * sizeof(uint32_t);
+            fsEntry = "uberFrag";
             break;
     }
 
