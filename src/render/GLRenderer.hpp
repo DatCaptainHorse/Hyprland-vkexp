@@ -74,6 +74,27 @@ namespace Render::GL {
         // FULL_FAKE and aborted draws share this backend's EGL command stream.
         std::vector<SSurfaceBufferUse> m_pendingBufferUses;
 
+        struct SGLTimerSlot {
+            GLuint   query      = 0;
+            uint64_t frameIndex = 0;
+            bool     inFlight   = false;
+        };
+        static constexpr size_t                    GL_TIMER_RING_SIZE = 8;
+        std::array<SGLTimerSlot, GL_TIMER_RING_SIZE> m_timerRing;
+        size_t                                     m_timerCursor       = 0;
+        bool                                       m_timerQueryEnabled = false;
+        bool                                       m_timerQueryActive  = false;
+
+        PFNGLGENQUERIESEXTPROC                     m_glGenQueriesEXT          = nullptr;
+        PFNGLDELETEQUERIESEXTPROC                  m_glDeleteQueriesEXT       = nullptr;
+        PFNGLBEGINQUERYEXTPROC                     m_glBeginQueryEXT          = nullptr;
+        PFNGLENDQUERYEXTPROC                       m_glEndQueryEXT            = nullptr;
+        PFNGLGETQUERYOBJECTUIVEXTPROC              m_glGetQueryObjectuivEXT   = nullptr;
+        PFNGLGETQUERYOBJECTUI64VEXTPROC            m_glGetQueryObjectui64vEXT = nullptr;
+
+        void                                       initTimerQueries();
+        void                                       harvestTimerQueries();
+
         friend class CHyprOpenGLImpl;
     };
 }

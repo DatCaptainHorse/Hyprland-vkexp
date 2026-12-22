@@ -23,6 +23,7 @@
 #include "../helpers/string/StringUtils.hpp"
 #include "OpenGL.hpp"
 #include "Renderer.hpp"
+#include "RenderStats.hpp"
 #include "WindowRenderPresentation.hpp"
 #include "./gl/GLElementRenderer.hpp"
 #include "./gl/GLFramebuffer.hpp"
@@ -57,6 +58,52 @@ CHyprGLRenderer::CHyprGLRenderer() : IHyprRenderer(), m_elementRenderer(makeUniq
 
     refreshBlurProvider();
     m_preRenderListener = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR monitor) { preRender(monitor); });
+
+    renderStats().setBackend("GL");
+    if (renderStats().enabled())
+        initTimerQueries();
+}
+
+void CHyprGLRenderer::initTimerQueries() {
+    if (!Render::GL::gl()->m_extensions.contains("GL_EXT_disjoint_timer_query"))
+        return;
+
+    m_glGenQueriesEXT          = rc<PFNGLGENQUERIESEXTPROC>(eglGetProcAddress("glGenQueriesEXT"));
+    m_glDeleteQueriesEXT       = rc<PFNGLDELETEQUERIESEXTPROC>(eglGetProcAddress("glDeleteQueriesEXT"));
+    m_glBeginQueryEXT          = rc<PFNGLBEGINQUERYEXTPROC>(eglGetProcAddress("glBeginQueryEXT"));
+    m_glEndQueryEXT            = rc<PFNGLENDQUERYEXTPROC>(eglGetProcAddress("glEndQueryEXT"));
+    m_glGetQueryObjectuivEXT   = rc<PFNGLGETQUERYOBJECTUIVEXTPROC>(eglGetProcAddress("glGetQueryObjectuivEXT"));
+    m_glGetQueryObjectui64vEXT = rc<PFNGLGETQUERYOBJECTUI64VEXTPROC>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
+
+    if (!m_glGenQueriesEXT || !m_glDeleteQueriesEXT || !m_glBeginQueryEXT || !m_glEndQueryEXT || !m_glGetQueryObjectuivEXT || !m_glGetQueryObjectui64vEXT)
+        return;
+
+    std::array<GLuint, GL_TIMER_RING_SIZE> ids{};
+    m_glGenQueriesEXT(sc<GLsizei>(GL_TIMER_RING_SIZE), ids.data());
+    for (size_t i = 0; i < GL_TIMER_RING_SIZE; ++i)
+        m_timerRing[i].query = ids[i];
+
+    m_timerQueryEnabled = true;
+}
+
+void CHyprGLRenderer::harvestTimerQueries() {
+    if (!m_timerQueryEnabled)
+        return;
+
+    for (auto& slot : m_timerRing) {
+        if (!slot.inFlight)
+            continue;
+
+        GLuint available = 0;
+        m_glGetQueryObjectuivEXT(slot.query, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+        if (!available)
+            continue;
+
+        GLuint64 ns = 0;
+        m_glGetQueryObjectui64vEXT(slot.query, GL_QUERY_RESULT_EXT, &ns);
+        renderStats().recordGpuTimeUs(slot.frameIndex, sc<double>(ns) / 1000.0);
+        slot.inFlight = false;
+    }
 }
 
 CHyprGLRenderer::~CHyprGLRenderer() {
@@ -64,6 +111,13 @@ CHyprGLRenderer::~CHyprGLRenderer() {
     // readable callbacks will only be discarded during event-loop teardown.
     Render::GL::gl()->makeEGLCurrent();
     glFinish();
+    if (m_timerQueryEnabled) {
+        harvestTimerQueries();
+        std::array<GLuint, GL_TIMER_RING_SIZE> ids{};
+        for (size_t i = 0; i < GL_TIMER_RING_SIZE; ++i)
+            ids[i] = m_timerRing[i].query;
+        m_glDeleteQueriesEXT(sc<GLsizei>(GL_TIMER_RING_SIZE), ids.data());
+    }
     m_context.m_usedAsyncBuffers.clear();
     m_pendingBufferUses.clear();
 }
@@ -103,6 +157,17 @@ bool CHyprGLRenderer::beginRenderInternal(CRenderContext& ctx, PHLMONITOR pMonit
 
     ctx.m_currentRenderbuffer->bind();
     ctx.m_data.currentFB = ctx.m_currentRenderbuffer->getFB();
+    if (m_timerQueryEnabled && ctx.m_mode == RENDER_MODE_NORMAL && !m_timerQueryActive) {
+        harvestTimerQueries();
+        auto& slot = m_timerRing[m_timerCursor];
+        if (!slot.inFlight && renderStats().currentFrameIndex() != 0) {
+            slot.frameIndex    = renderStats().currentFrameIndex();
+            slot.inFlight      = true;
+            m_timerQueryActive = true;
+            m_glBeginQueryEXT(GL_TIME_ELAPSED_EXT, slot.query);
+            m_timerCursor = (m_timerCursor + 1) % GL_TIMER_RING_SIZE;
+        }
+    }
     if (simple)
         Render::GL::gl()->beginSimple(ctx, pMonitor, damage, ctx.m_currentRenderbuffer);
     else
@@ -130,6 +195,14 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
 
     if (mode != RENDER_MODE_TO_BUFFER_READ_ONLY)
         Render::GL::gl()->end(m_context);
+
+    if (m_timerQueryActive && mode == RENDER_MODE_NORMAL) {
+        m_glEndQueryEXT(GL_TIME_ELAPSED_EXT);
+        m_timerQueryActive = false;
+    }
+
+    if (mode == RENDER_MODE_NORMAL)
+        renderStats().markRecordDone();
 
     SRenderResult result{
         .finalDamage = m_context.m_data.damage,

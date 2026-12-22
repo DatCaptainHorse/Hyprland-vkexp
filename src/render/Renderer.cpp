@@ -1,4 +1,5 @@
 #include "Renderer.hpp"
+#include "RenderStats.hpp"
 #include "../desktop/view/Subsurface.hpp"
 #include "SurfaceDamage.hpp"
 #include "../Compositor.hpp"
@@ -2376,10 +2377,14 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (pMonitor->m_zoomController.shouldDamageEntire(renderOptions.mouseZoomFactor))
         pMonitor->m_damage.damageEntire();
 
+    const uint64_t                                    statsFrameIdx = renderStats().beginFrame();
+    const auto                                        statsFrameT0  = renderStats().currentFrameStart();
     CRegion                                           damage, finalDamage;
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;
     if (!beginRender(pMonitor, damage, RENDER_MODE_NORMAL, {}, nullptr, false, renderOptions, &damageTransaction)) {
         LOG(Log::ERR, "renderer: couldn't beginRender()!");
+        if (statsFrameIdx != 0)
+            renderStats().abortFrame();
         return;
     }
     bool              finishing = false;
@@ -2467,8 +2472,22 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     Event::bus()->m_events.render.stage.emit({RENDER_LAST_MOMENT, pMonitor, ctx});
 
-    finishing               = true;
-    const auto renderResult = endRender();
+    if (renderStats().enabled()) {
+        uint64_t dmgPx = 0;
+        finalDamage.forEachRect([&dmgPx](const auto& r) { dmgPx += sc<uint64_t>(r.x2 - r.x1) * sc<uint64_t>(r.y2 - r.y1); });
+        renderStats().markDamagePx(dmgPx);
+        renderStats().markPassBuilt();
+    }
+
+    finishing = true;
+    std::function<void()> statsDoneCb;
+    if (statsFrameIdx != 0) {
+        statsDoneCb = [statsFrameIdx, statsFrameT0]() {
+            const double e2eUs = std::chrono::duration<double, std::micro>(CRenderStats::Clock::now() - statsFrameT0).count();
+            renderStats().recordE2ELatencyUs(statsFrameIdx, e2eUs);
+        };
+    }
+    const auto renderResult = endRender(statsDoneCb);
 
     TRACY_GPU_COLLECT;
 
@@ -2502,6 +2521,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         pMonitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_RENDER_MONITOR);
 
     pMonitor->m_pendingFrame = false;
+
+    if (statsFrameIdx != 0)
+        renderStats().endFrame();
 
     if (*PDEBUGOVERLAY == 1) {
         const float durationUs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - renderStart).count() / 1000.f;
