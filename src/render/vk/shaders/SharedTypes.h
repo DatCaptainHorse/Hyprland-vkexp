@@ -23,6 +23,7 @@ static const vk_u32 VK_TEX_FLAG_DISCARD_A    = 1u << 1;
 static const vk_u32 VK_TEX_FLAG_HAS_CM       = 1u << 2;
 static const vk_u32 VK_TEX_FLAG_HAS_LUT3D    = 1u << 3;
 static const vk_u32 VK_TEX_FLAG_HAS_SDR_MOD  = 1u << 4;
+static const vk_u32 VK_TEX_FLAG_AXIS_ALIGNED = 1u << 5;
 
 struct SVKRectItem {
     float4 projRow0;

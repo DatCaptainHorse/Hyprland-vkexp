@@ -322,7 +322,7 @@ void CHyprVKRenderer::flushBatches() {
         }
 
         // Optional front-to-back 8x8 tile compute compositor (zero-overdraw early-out, zero vkCmdBeginRendering!)
-        const bool canRunCompute = m_useComputePath && m_uberCanCompute && m_uberBlend && !m_renderingOpen && dstTex->storageDescriptorIndex() != 0;
+        const bool canRunCompute = m_useComputePath && m_uberCanCompute && !m_renderingOpen && dstTex->storageDescriptorIndex() != 0;
         if (canRunCompute) {
             ensureCommandBufferOpen(0);
             VkPipeline compPipe = m_dev->computePipeline();
@@ -470,13 +470,16 @@ void CHyprVKRenderer::vkDrawRect(CRenderContext& ctx, const CRectPassElement::SR
     if (box.w <= 0 || box.h <= 0)
         return;
 
+    const bool itemBlend = m_blendEnabled && (data.color.a < 1.0f || hasRounding(data.round));
+    const bool axisAligned = box.rot == 0.f && (!ctx.m_data.pMonitor || ctx.m_data.pMonitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL);
+
     if (m_batchTarget && m_batchTarget != fb)
         flushBatches();
-    if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
+    if (!m_uberBatch.empty() && m_uberBlend != itemBlend)
         flushBatches();
     m_batchTarget = fb;
-    m_uberBlend   = m_blendEnabled;
-    if (box.rot != 0.f || (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_transform != WL_OUTPUT_TRANSFORM_NORMAL))
+    m_uberBlend   = itemBlend;
+    if (!axisAligned)
         m_uberCanCompute = false;
 
     const auto proj = projectBoxToTarget(ctx, box).getMatrix();
@@ -484,6 +487,7 @@ void CHyprVKRenderer::vkDrawRect(CRenderContext& ctx, const CRectPassElement::SR
 
     Shaders::SVKUberItem item{};
     item.kind          = Shaders::VK_UBER_KIND_RECT;
+    item.flags         = axisAligned ? Shaders::VK_TEX_FLAG_AXIS_ALIGNED : 0u;
     item.projRow0      = rowFromMat(proj, 0);
     item.projRow1      = rowFromMat(proj, 1);
     item.projRow2      = rowFromMat(proj, 2);
@@ -527,17 +531,21 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
     if (box.w <= 0 || box.h <= 0)
         return;
 
+    const bool isOpaque    = vkTex->m_opaque || vkTex->m_type == TEXTURE_RGBX;
+    const bool itemBlend   = m_blendEnabled && (!isOpaque || data.a < 1.0f || hasRounding(data.round) || data.discardActive || data.ignoreAlpha.has_value());
+    const bool axisAligned = box.rot == 0.f && vkTex->m_transform == HYPRUTILS_TRANSFORM_NORMAL &&
+        (!ctx.m_data.pMonitor || ctx.m_data.pMonitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL);
+
     if (m_batchTarget && m_batchTarget != fb)
         flushBatches();
-    if (!m_uberBatch.empty() && m_uberBlend != m_blendEnabled)
+    if (!m_uberBatch.empty() && m_uberBlend != itemBlend)
         flushBatches();
     m_batchTarget = fb;
-    m_uberBlend   = m_blendEnabled;
-    if (box.rot != 0.f || (ctx.m_data.pMonitor && ctx.m_data.pMonitor->m_transform != WL_OUTPUT_TRANSFORM_NORMAL))
+    m_uberBlend   = itemBlend;
+    if (!axisAligned)
         m_uberCanCompute = false;
 
     const auto proj     = projectBoxToTarget(ctx, box, vkTex->m_transform).getMatrix();
-    const bool isOpaque = vkTex->m_opaque || vkTex->m_type == TEXTURE_RGBX;
 
     const bool nearest = ctx.m_data.useNearestNeighbor;
     const bool repeat  = data.wrapX || data.wrapY;
@@ -573,7 +581,7 @@ void CHyprVKRenderer::vkDrawTex(CRenderContext& ctx, const CTexPassElement::SRen
     item.alpha         = data.a;
     item.texIndex      = vkTex->descriptorIndex();
     item.samplerIndex  = sampIdx;
-    item.flags         = isOpaque ? Shaders::VK_TEX_FLAG_OPAQUE : 0u;
+    item.flags         = (isOpaque ? Shaders::VK_TEX_FLAG_OPAQUE : 0u) | (axisAligned ? Shaders::VK_TEX_FLAG_AXIS_ALIGNED : 0u);
     if (data.discardActive || data.ignoreAlpha.has_value()) {
         item.flags |= Shaders::VK_TEX_FLAG_DISCARD_A;
         item.discardOpacity = data.ignoreAlpha.value_or(data.discardOpacity);

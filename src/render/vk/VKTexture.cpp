@@ -134,7 +134,7 @@ CVKTexture::CVKTexture(SP<CVKDevice> dev, const Aquamarine::SDMABUFAttrs& attrs,
     VkImageCreateInfo imgCI{
         .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext         = hasModifier ? static_cast<const void*>(&modCI) : static_cast<const void*>(&extImgCI),
-        .flags         = disjoint ? VK_IMAGE_CREATE_DISJOINT_BIT : 0u,
+        .flags         = disjoint ? static_cast<VkImageCreateFlags>(VK_IMAGE_CREATE_DISJOINT_BIT) : 0u,
         .imageType     = VK_IMAGE_TYPE_2D,
         .format        = m_vkFormat,
         .extent        = {static_cast<uint32_t>(attrs.size.x), static_cast<uint32_t>(attrs.size.y), 1},
