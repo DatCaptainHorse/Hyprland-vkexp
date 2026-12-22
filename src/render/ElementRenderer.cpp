@@ -598,13 +598,7 @@ static CBox motionBlurSourceBox(const SMotionBlurData& motionBlur, const CBox& o
 }
 
 static bool transformPlanFits(const SWindowTransformPlan& plan, double scale, bool hasMatte) {
-    static const auto LIMITS = [] {
-        GLint textureSize = 0;
-        GLint viewport[2] = {0, 0};
-        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &textureSize);
-        glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport);
-        return Vector2D{std::min(textureSize, viewport[0]), std::min(textureSize, viewport[1])};
-    }();
+    const Vector2D     LIMITS = Render::renderer()->maxTextureSize();
 
     constexpr uint64_t MAX_TRANSFORMER_PIXELS = 64ULL * 1024ULL * 1024ULL;
     uint64_t           totalPixels            = 0;
@@ -664,8 +658,7 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
         plan.outputBox = plan.sourceBox;
     }
 
-    GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-    auto                         state              = ctx.saveDrawState();
+    auto       state              = ctx.saveDrawState();
     const auto                   renderNestedDirect = [&] {
         renderData.currentWindow = element->m_data.window;
         renderData.surface.reset();
@@ -731,9 +724,8 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
 
     SWindowTransformBuffer last;
     {
-        GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-        auto                         state = ctx.saveDrawState();
-        Render::renderer()->bindFB(ctx, fb);
+        auto state   = ctx.saveDrawState();
+        auto fbGuard = Render::renderer()->bindTempFB(ctx, fb);
 
         renderData.currentWindow = element->m_data.window;
         renderData.surface.reset();
@@ -760,9 +752,8 @@ void IElementRenderer::drawTransformedWindow(CRenderContext& ctx, WP<CTransforme
     if (matteFB) {
         SWindowTransformBuffer matteLast;
         {
-            GL::CFramebufferBindingGuard bindings{Render::renderer()->glBackend()};
-            auto                         state = ctx.saveDrawState();
-            Render::renderer()->bindFB(ctx, matteFB);
+            auto state   = ctx.saveDrawState();
+            auto fbGuard = Render::renderer()->bindTempFB(ctx, matteFB);
 
             renderData.currentWindow = element->m_data.window;
             renderData.surface.reset();

@@ -13,7 +13,6 @@
 #include "../../eventLoop/EventLoopManager.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/scene/SceneSelection.hpp"
-#include "../../render/OpenGL.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../state/MonitorState.hpp"
 #include "window/Window.hpp"

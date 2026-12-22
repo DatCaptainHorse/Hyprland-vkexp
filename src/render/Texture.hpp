@@ -27,7 +27,6 @@ namespace Render {
 
         virtual ~ITexture() = default;
 
-        virtual void                setTexParameter(GLenum pname, GLint param)                                          = 0;
         virtual void                allocate(const Vector2D& size, uint32_t drmFormat = 0)                              = 0;
         virtual void                update(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const CRegion& damage) = 0;
         virtual void                bind() {};
@@ -47,11 +46,6 @@ namespace Render {
 
         // CM
         NColorManagement::PImageDescription m_imageDescription;
-
-        // TODO move to GLTexture
-        GLuint m_texID   = 0;
-        GLenum magFilter = GL_LINEAR; // useNearestNeighbor overwrites these
-        GLenum minFilter = GL_LINEAR;
 
       protected:
         ITexture() = default;

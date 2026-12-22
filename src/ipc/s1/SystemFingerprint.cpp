@@ -10,7 +10,6 @@
 #include "../../plugins/PluginAPI.hpp"
 #include "../../plugins/PluginSystem.hpp"
 #include "../../render/Renderer.hpp"
-#include "../../render/OpenGL.hpp"
 #include "../../config/ConfigManager.hpp"
 #include "../../config/values/ConfigValues.hpp"
 #include "../../state/MonitorState.hpp"
@@ -399,32 +398,20 @@ static std::string linePlugins() {
 }
 
 static std::string lineRenderer() {
-    const auto& GL = Render::GL::gl();
-    if (!GL)
+    const auto& R = Render::renderer();
+    if (!R)
         return "R:?";
 
-    GL->makeEGLCurrent();
-
-    const auto glString = [](GLenum name) -> std::string {
-        const auto* STR = rc<const char*>(glGetString(name));
-        return STR ? STR : "?";
-    };
-
-    auto version = glString(GL_VERSION);
-    if (version.starts_with("OpenGL ES "))
-        version = version.substr(10);
-
-    const auto  FORMATS   = GL->getDRMFormats();
+    const auto  FORMATS   = R->getDRMFormats();
     const bool  MODIFIERS = std::ranges::any_of(FORMATS, [](const auto& f) { return !f.modifiers.empty(); });
 
     std::string result =
-        std::format("R:{} [{}] ES{} MOD{} FP16{} F{}", version, glString(GL_RENDERER), yn(GL->explicitSyncSupported()), yn(MODIFIERS), yn(GL->fp16Supported()), FORMATS.size());
+        std::format("R:Vulkan-1.4 ES{} MOD{} FP16{} F{}", yn(R->explicitSyncSupported()), yn(MODIFIERS), yn(R->fp16Supported()), FORMATS.size());
 
     if (const auto& C = Core::compositor(); C)
         result += std::format(" SO{}/{}", yn(C->m_drm.syncobjSupport), yn(C->m_drmRenderNode.syncObjSupport));
 
-    if (const auto& R = Render::renderer(); R)
-        result += std::format(" SW{} MG{}", yn(R->isSoftware()), yn(R->isMgpu()));
+    result += std::format(" SW{} MG{}", yn(R->isSoftware()), yn(R->isMgpu()));
 
     return result;
 }

@@ -3,7 +3,6 @@
 #include "../helpers/cm/ColorManagement.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
-#include "../render/OpenGL.hpp"
 #include "../config/ConfigValue.hpp"
 #include <cstdint>
 #include <format>
@@ -13,9 +12,7 @@ using namespace Monitor;
 using namespace NColorManagement;
 
 static void prepareWorkBufferRelease() {
-    // Timer expiry also runs when no frame has made the rendering context current.
-    if (Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    ;
 }
 
 CMonitorResources::CMonitorResources(WP<CMonitor> monitor, DRMFormat format, Vector2D size, NColorManagement::PImageDescription imageDescription) :

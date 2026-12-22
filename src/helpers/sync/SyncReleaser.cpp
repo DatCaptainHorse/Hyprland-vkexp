@@ -1,6 +1,6 @@
 #include "SyncReleaser.hpp"
+#include "../../debug/log/Logger.hpp"
 #include "SyncTimeline.hpp"
-#include "../../render/OpenGL.hpp"
 #include "../../helpers/Drm.hpp"
 
 using namespace Hyprutils::OS;

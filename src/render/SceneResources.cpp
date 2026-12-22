@@ -1,6 +1,5 @@
 #include "SceneResources.hpp"
 #include "Framebuffer.hpp"
-#include "OpenGL.hpp"
 #include "../output/Monitor.hpp"
 #include "../output/MonitorResources.hpp"
 #include <hyprgraphics/egl/Egl.hpp>
@@ -19,8 +18,7 @@ CSceneResources::CSceneResources(SP<IFramebuffer> blurFramebuffer, std::optional
 }
 
 CSceneResources::~CSceneResources() {
-    if (m_blurFramebuffer && Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    ;
 }
 
 bool CSceneResources::isolated() const {

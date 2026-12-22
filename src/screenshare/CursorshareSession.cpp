@@ -6,6 +6,7 @@
 #include "../render/pass/ClearPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
 #include <hyprgraphics/egl/Egl.hpp>
+#include <GLES2/gl2ext.h>
 
 using namespace Hyprgraphics::Egl;
 using namespace Screenshare;
