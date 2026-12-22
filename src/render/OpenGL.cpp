@@ -9,6 +9,7 @@
 #include <random>
 #include <pango/pangocairo.h>
 #include "OpenGL.hpp"
+#include "RenderStats.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "Renderer.hpp"
 #include "SceneResources.hpp"
@@ -307,6 +308,7 @@ EGLDeviceEXT CHyprOpenGLImpl::eglDeviceFromDRMFD(int drmFD) {
 }
 
 CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(Core::compositor()->m_drmRenderNode.fd >= 0 ? Core::compositor()->m_drmRenderNode.fd : Core::compositor()->m_drm.fd) {
+    const auto glInitStart = CRenderStats::Clock::now();
     const std::string EGLEXTENSIONS = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
 
     LOG(Log::DEBUG, "Supported EGL global extensions: ({}) {}", std::ranges::count(EGLEXTENSIONS, ' '), EGLEXTENSIONS);
@@ -438,6 +440,8 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(Core::compositor()->m_drmRenderNode
         },
         nullptr);
     EventLoop::mgr()->addTimer(m_shaderCompilerReleaseTimer);
+
+    renderStats().recordInitTimeUs(std::chrono::duration<double, std::micro>(CRenderStats::Clock::now() - glInitStart).count());
 }
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
@@ -1271,12 +1275,14 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
             damageClip.forEachRect([this, &ctx](const auto& RECT) {
                 scissor(ctx, &RECT, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
             });
         }
     } else {
         data.damage->forEachRect([this, &ctx](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
         });
     }
 
@@ -1754,12 +1760,14 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
             damageClip.forEachRect([this, &ctx](const auto& RECT) {
                 scissor(ctx, &RECT, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
             });
         }
     } else {
         data.damage->forEachRect([this, &ctx](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
         });
     }
 
@@ -1821,12 +1829,14 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
             damageClip.forEachRect([this, &ctx, &vertices](const auto& RECT) {
                 scissor(ctx, &RECT, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLES, 0, sc<GLsizei>(vertices.size()));
+    renderStats().countDrawCall();
             });
         }
     } else {
         data.damage->forEachRect([this, &ctx, &vertices](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLES, 0, sc<GLsizei>(vertices.size()));
+    renderStats().countDrawCall();
         });
     }
 
@@ -1871,6 +1881,7 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
         scissor(ctx, &RECT, ctx.m_data.transformDamage);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
     });
 
     disableScissor();
@@ -1907,6 +1918,7 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
     ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
         scissor(ctx, &RECT, ctx.m_data.transformDamage);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
     });
 
     disableScissor();
@@ -2161,6 +2173,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
         borderRegion.forEachRect([this, &ctx](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
         });
     }
 
@@ -2271,6 +2284,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
         drawRegion.forEachRect([this, &ctx](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
         });
 
     glBindVertexArray(0);
@@ -2344,12 +2358,14 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
             damageClip.forEachRect([this, &ctx](const auto& RECT) {
                 scissor(ctx, &RECT, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
             });
         }
     } else {
         ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
             scissor(ctx, &RECT, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    renderStats().countDrawCall();
         });
     }
 
@@ -2393,6 +2409,7 @@ WP<CShader> CHyprOpenGLImpl::useShader(WP<CShader> prog) {
 
     glUseProgram(prog->program());
     m_currentProgram = prog->program();
+    renderStats().countShaderBind();
 
     return prog;
 }
@@ -2443,6 +2460,7 @@ void CHyprOpenGLImpl::bindFramebuffer(GLenum target, GLuint fb) {
         return;
 
     GLCALL(glBindFramebuffer(target, fb));
+    renderStats().countFBBind();
 
     if (DRAW)
         m_boundDrawFB = fb;
