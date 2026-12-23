@@ -964,7 +964,10 @@ void CHyprVKRenderer::abortRender() {
 }
 
 void CHyprVKRenderer::syncPendingBufferUses() {
-    if (m_context.active() || m_pendingBufferUses.empty())
+    if (m_context.active())
+        return;
+
+    if (!m_cmdOpen && m_pendingBufferUses.empty())
         return;
 
     int outSyncFD = -1;
@@ -975,7 +978,11 @@ void CHyprVKRenderer::syncPendingBufferUses() {
         m_cmdOpen = false;
         m_cmd     = VK_NULL_HANDLE;
     }
-    submitBufferUses(outSyncFD, std::exchange(m_pendingBufferUses, {}), nullptr, {});
+    if (!m_pendingBufferUses.empty()) {
+        submitBufferUses(outSyncFD, std::exchange(m_pendingBufferUses, {}), nullptr, {});
+    } else if (outSyncFD >= 0) {
+        close(outSyncFD);
+    }
 }
 
 UP<ISyncFDManager> CHyprVKRenderer::createSyncFDManager() {
