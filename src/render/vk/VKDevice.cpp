@@ -79,6 +79,11 @@ CVKDevice::~CVKDevice() {
             vkDestroySemaphore(m_device, m_timelineSem, nullptr);
 
         for (auto& f : m_frames) {
+            for (VkSemaphore s : f.waitSems) {
+                if (s != VK_NULL_HANDLE)
+                    vkDestroySemaphore(m_device, s, nullptr);
+            }
+            f.waitSems.clear();
             if (f.exportSem != VK_NULL_HANDLE)
                 vkDestroySemaphore(m_device, f.exportSem, nullptr);
             if (f.cmdPool != VK_NULL_HANDLE)
@@ -1104,11 +1109,11 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
     const uint64_t nextVal = ++m_timelineValue;
     m_frames[m_frameCursor].timelineValue = nextVal;
 
-    // Import client explicit-sync wait FDs if any
-    std::vector<VkSemaphore>           waitSems;
+    // Import client explicit-sync wait FDs into this frame slot's pooled semaphores (zero per-frame allocs once warmed)
+    auto&                              waitPool = m_frames[m_frameCursor].waitSems;
     std::vector<VkSemaphoreSubmitInfo> waitInfos;
-    waitSems.reserve(waitSyncFDs.size());
     waitInfos.reserve(waitSyncFDs.size());
+    size_t                             waitUsed = 0;
 
     for (int fd : waitSyncFDs) {
         if (fd < 0)
@@ -1117,12 +1122,17 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
         if (dupFd < 0)
             continue;
 
-        VkSemaphoreCreateInfo sci{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        VkSemaphore           sem = VK_NULL_HANDLE;
-        if (vkCreateSemaphore(m_device, &sci, nullptr, &sem) != VK_SUCCESS) {
-            close(dupFd);
-            continue;
+        if (waitUsed >= waitPool.size()) {
+            VkSemaphoreCreateInfo sci{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VkSemaphore           sem = VK_NULL_HANDLE;
+            if (vkCreateSemaphore(m_device, &sci, nullptr, &sem) != VK_SUCCESS) {
+                close(dupFd);
+                continue;
+            }
+            waitPool.push_back(sem);
         }
+
+        VkSemaphore                sem = waitPool[waitUsed];
         VkImportSemaphoreFdInfoKHR imp{
             .sType      = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
             .semaphore  = sem,
@@ -1132,14 +1142,13 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
         };
         if (m_procs.vkImportSemaphoreFdKHR(m_device, &imp) != VK_SUCCESS) {
             close(dupFd);
-            vkDestroySemaphore(m_device, sem, nullptr);
             continue;
         }
-        waitSems.push_back(sem);
+        ++waitUsed;
         waitInfos.push_back({
             .sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = sem,
-            .stageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .stageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
         });
     }
 
@@ -1189,9 +1198,6 @@ uint64_t CVKDevice::submitFrame(VkCommandBuffer cmd, int& outSyncFD, const std::
         if (m_procs.vkGetSemaphoreFdKHR(m_device, &getFdInfo, &outSyncFD) != VK_SUCCESS)
             outSyncFD = -1;
     }
-
-    for (VkSemaphore s : waitSems)
-        deferDelete([this, s]() { vkDestroySemaphore(m_device, s, nullptr); });
 
     return nextVal;
 }

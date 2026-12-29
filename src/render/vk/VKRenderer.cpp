@@ -311,6 +311,48 @@ void CHyprVKRenderer::flushBatches() {
         return;
     }
 
+    // CPU opaque occlusion culling: drop any earlier item whose clipRect is completely
+    // covered by a later axis-aligned, unrounded, fully-opaque item.
+    if (m_uberBatch.size() > 1) {
+        const auto isFullOccluder = [](const Shaders::SVKUberItem& oc) -> bool {
+            if ((oc.flags & Shaders::VK_TEX_FLAG_AXIS_ALIGNED) == 0u)
+                return false;
+            if (oc.radii.x > 0.f || oc.radii.y > 0.f || oc.radii.z > 0.f || oc.radii.w > 0.f)
+                return false;
+            if (oc.alpha < 1.f)
+                return false;
+            if (oc.topLeft.x > oc.clipRect.x || oc.topLeft.y > oc.clipRect.y || (oc.topLeft.x + oc.fullSize.x) < oc.clipRect.z ||
+                (oc.topLeft.y + oc.fullSize.y) < oc.clipRect.w)
+                return false;
+            if (oc.kind == Shaders::VK_UBER_KIND_RECT)
+                return oc.color.w >= 1.f;
+            if (oc.kind == Shaders::VK_UBER_KIND_TEX)
+                return (oc.flags & Shaders::VK_TEX_FLAG_OPAQUE) != 0u && (oc.flags & Shaders::VK_TEX_FLAG_DISCARD_A) == 0u;
+            return false;
+        };
+
+        size_t writeIdx = 0;
+        const size_t n  = m_uberBatch.size();
+        for (size_t i = 0; i < n; ++i) {
+            const auto& it       = m_uberBatch[i];
+            bool        occluded = false;
+            for (size_t j = i + 1; j < n; ++j) {
+                const auto& oc = m_uberBatch[j];
+                if (oc.clipRect.x <= it.clipRect.x && oc.clipRect.y <= it.clipRect.y && oc.clipRect.z >= it.clipRect.z && oc.clipRect.w >= it.clipRect.w &&
+                    isFullOccluder(oc)) {
+                    occluded = true;
+                    break;
+                }
+            }
+            if (!occluded) {
+                if (writeIdx != i)
+                    m_uberBatch[writeIdx] = it;
+                ++writeIdx;
+            }
+        }
+        m_uberBatch.resize(writeIdx);
+    }
+
     auto           dstTex     = target->vkTexture();
     const VkFormat fmt        = dstTex->vkFormat();
     const auto     itemsAlloc = m_dev->allocFrame<Shaders::SVKUberItem>(m_uberBatch.size());
